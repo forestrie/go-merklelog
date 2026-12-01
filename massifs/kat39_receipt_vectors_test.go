@@ -2,7 +2,9 @@ package massifs
 
 // Consumes the cross-language checkpoint-receipt KAT (forestrie/protocol
 // vectors/fixtures/checkpoint-receipt-kat39.json). The copy under testdata/
-// must match the protocol repository's pinned sum; every row must pass. A
+// must match the protocol repository's pinned sum; every row must pass,
+// except the length-first key-order row, overridden to the -01 verdict in
+// TestKAT39ProtectedHeaders until FOR-746 imports the -01 copy. A
 // row this package cannot pass is a defect here or in the rule, never a
 // reason to edit the copy.
 
@@ -218,21 +220,21 @@ func TestKAT39ConsistencyNegatives(t *testing.T) {
 func TestKAT39ProtectedHeaders(t *testing.T) {
 	f := kat39Load(t)
 	for _, row := range f.ProtectedHeaders {
-		// The pinned copy predates ADR-0072 D6: its two key-order rows
-		// expect the length-first order of the superseded ADR-0068. The
-		// receipt encoder is bytewise now (FOR-576); the rows are replaced
-		// when the protocol's -01 vectors are imported with the header
-		// walker (FOR-746), and TestReceiptEncoderOrdersMapKeysBytewise
-		// covers the order meanwhile.
-		if row.Name == "skip/two-unread-labels-length-first-order" ||
-			row.Name == "reject/two-unread-labels-bytewise-order" {
-			continue
+		// The pinned copy predates ADR-0072 D6: its length-first row
+		// expects accept under the superseded ADR-0068 order. The decoder
+		// is bytewise now (FOR-576), so the same bytes are rejected, which
+		// is the -01 verdict. Override that one row; the other key-order
+		// row (reject/two-unread-labels-bytewise-order) is neither order
+		// and stays rejected as pinned. FOR-746 imports the -01 vectors.
+		expect := row.Expect
+		if row.Name == "skip/two-unread-labels-length-first-order" {
+			expect = kat39Expect{Result: "reject", Reason: "key_order"}
 		}
 		size, err := ProtectedHeaderTreeSize(kat39Bytes(t, row.Hex))
-		switch row.Expect.Result {
+		switch expect.Result {
 		case "accept":
-			if err != nil || size != row.Expect.TreeSize {
-				t.Errorf("%s: want size %d, got %d, err %v", row.Name, row.Expect.TreeSize, size, err)
+			if err != nil || size != expect.TreeSize {
+				t.Errorf("%s: want size %d, got %d, err %v", row.Name, expect.TreeSize, size, err)
 			}
 		case "absent":
 			if !errors.Is(err, ErrSignedSizeMissing) {
@@ -240,7 +242,7 @@ func TestKAT39ProtectedHeaders(t *testing.T) {
 			}
 		case "reject":
 			if err == nil || errors.Is(err, ErrSignedSizeMissing) {
-				t.Errorf("%s (%s): want rejection, got size %d err %v", row.Name, row.Expect.Reason, size, err)
+				t.Errorf("%s (%s): want rejection, got size %d err %v", row.Name, expect.Reason, size, err)
 			}
 		}
 	}

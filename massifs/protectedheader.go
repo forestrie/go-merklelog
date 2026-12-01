@@ -153,15 +153,16 @@ func checkVDS(v []byte, policy vdsPolicy) error {
 	if v == nil {
 		return fault("vds_unsupported", "vds is absent")
 	}
-	// An integer other than the supported value, of any size and either
-	// sign: a mismatch against trusted state, unsupported otherwise. Anything
-	// that is not an integer (a float, a tagged 3) is unsupported either way.
+	// An unsigned integer other than the supported value, of any size: a
+	// mismatch against trusted state, unsupported otherwise. Anything that is
+	// not an unsigned integer (a negative, a float, a tagged 3) is
+	// unsupported either way (spec section 1.3).
 	w := &headerWalker{b: v}
 	h, f := w.readHead()
-	if f != nil || w.pos != len(v) || (h.major != 0 && h.major != 1) {
-		return fault("vds_unsupported", "vds is not an integer")
+	if f != nil || w.pos != len(v) || h.major != 0 {
+		return fault("vds_unsupported", "vds is not an unsigned integer")
 	}
-	if h.major == 0 && h.arg == uint64(CheckpointVDSConsistency) {
+	if h.arg == uint64(CheckpointVDSConsistency) {
 		return nil
 	}
 	if policy == vdsTrusted {

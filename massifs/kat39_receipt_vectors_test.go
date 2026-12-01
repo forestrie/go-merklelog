@@ -246,18 +246,24 @@ func TestKAT39ProtectedHeaders(t *testing.T) {
 	}
 }
 
-// An integer vds at the edges of the integer range is still an integer: under
-// trusted state it is vds_mismatch (KAT-39: only a non-integer is
-// vds_unsupported), and with no trusted state vds_unsupported.
+// An unsigned vds at the edges of the integer range is still an unsigned
+// integer: under trusted state it is vds_mismatch, and with no trusted state
+// vds_unsupported. A negative vds is not an unsigned integer, so spec section
+// 1.3 makes it vds_unsupported under either policy. (KAT-39's header_verdicts
+// convention says a negative is vds_mismatch; the spec text wins.)
 func TestProtectedHeaderVDSAtTheIntegerEdges(t *testing.T) {
-	for name, vds := range map[string][]byte{
-		"an unsigned vds of 2^63":       {0x1b, 0x80, 0, 0, 0, 0, 0, 0, 0},
-		"an unsigned vds of 2^64-1":     {0x1b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
-		"a negative vds below MinInt64": {0x3b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+	for name, tc := range map[string]struct {
+		vds     []byte
+		trusted string
+	}{
+		"an unsigned vds of 2^63":       {[]byte{0x1b, 0x80, 0, 0, 0, 0, 0, 0, 0}, "vds_mismatch"},
+		"an unsigned vds of 2^64-1":     {[]byte{0x1b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, "vds_mismatch"},
+		"a negative vds of -1":          {[]byte{0x20}, "vds_unsupported"},
+		"a negative vds below MinInt64": {[]byte{0x3b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, "vds_unsupported"},
 	} {
-		raw := append([]byte{0xa1, 0x19, 0x01, 0x8b}, vds...)
+		raw := append([]byte{0xa1, 0x19, 0x01, 0x8b}, tc.vds...)
 		for policy, reason := range map[vdsPolicy]string{
-			vdsTrusted:   "vds_mismatch",
+			vdsTrusted:   tc.trusted,
 			vdsSupported: "vds_unsupported",
 		} {
 			_, err := parseProtectedHeader(raw, policy)

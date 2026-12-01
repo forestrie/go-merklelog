@@ -3,7 +3,7 @@ package massifs
 // Consumes the -01 receipt vectors (forestrie/protocol
 // vectors/fixtures/mmr-profile-01.json): peak_receipts, the checkpoint that
 // carries them, and inclusion_receipts. The copy under testdata/ is protocol
-// commit e4da08d's; a row this package cannot pass is a defect here, never a
+// commit f67c6cf's; a row this package cannot pass is a defect here, never a
 // reason to edit the copy.
 
 import (

@@ -4,7 +4,7 @@ package massifs
 // vectors/fixtures/checkpoint-receipt-kat39.json). The copy under testdata/
 // must match the protocol repository's pinned sum; every row must pass,
 // A row this package cannot pass is a defect here or in the rule, never a
-// reason to edit the copy. The copy is protocol commit e4da08d's -01 file.
+// reason to edit the copy. The copy is protocol commit f67c6cf's -01 file.
 
 import (
 	"crypto/ecdsa"

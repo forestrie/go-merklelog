@@ -246,6 +246,31 @@ func TestKAT39ProtectedHeaders(t *testing.T) {
 	}
 }
 
+// An integer vds at the edges of the integer range is still an integer: under
+// trusted state it is vds_mismatch (KAT-39: only a non-integer is
+// vds_unsupported), and with no trusted state vds_unsupported.
+func TestProtectedHeaderVDSAtTheIntegerEdges(t *testing.T) {
+	for name, vds := range map[string][]byte{
+		"an unsigned vds of 2^63":       {0x1b, 0x80, 0, 0, 0, 0, 0, 0, 0},
+		"an unsigned vds of 2^64-1":     {0x1b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+		"a negative vds below MinInt64": {0x3b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+	} {
+		raw := append([]byte{0xa1, 0x19, 0x01, 0x8b}, vds...)
+		for policy, reason := range map[vdsPolicy]string{
+			vdsTrusted:   "vds_mismatch",
+			vdsSupported: "vds_unsupported",
+		} {
+			_, err := parseProtectedHeader(raw, policy)
+			var fault *headerFault
+			if !errors.As(err, &fault) {
+				t.Errorf("%s: want a header fault, got %v", name, err)
+			} else if fault.reason != reason {
+				t.Errorf("%s: want reason %s, got %s", name, reason, fault.reason)
+			}
+		}
+	}
+}
+
 func kat39ES256Verifier(t *testing.T, f *kat39File) cose.Verifier {
 	pub := &ecdsa.PublicKey{Curve: elliptic.P256(),
 		X: new(big.Int).SetBytes(kat39Bytes(t, f.Keys.ES256.PublicXHex)),

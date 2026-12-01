@@ -153,20 +153,21 @@ func checkVDS(v []byte, policy vdsPolicy) error {
 	if v == nil {
 		return fault("vds_unsupported", "vds is absent")
 	}
-	// An integer other than the supported value: a mismatch against trusted
-	// state, unsupported otherwise. Anything that is not an integer (a float,
-	// a tagged 3) is unsupported either way.
-	n, ok := readInt64(v)
-	if !ok {
+	// An integer other than the supported value, of any size and either
+	// sign: a mismatch against trusted state, unsupported otherwise. Anything
+	// that is not an integer (a float, a tagged 3) is unsupported either way.
+	w := &headerWalker{b: v}
+	h, f := w.readHead()
+	if f != nil || w.pos != len(v) || (h.major != 0 && h.major != 1) {
 		return fault("vds_unsupported", "vds is not an integer")
 	}
-	if n == CheckpointVDSConsistency {
+	if h.major == 0 && h.arg == uint64(CheckpointVDSConsistency) {
 		return nil
 	}
 	if policy == vdsTrusted {
-		return fault("vds_mismatch", "vds is %d, trusted value is %d", n, CheckpointVDSConsistency)
+		return fault("vds_mismatch", "vds is not the trusted value %d", CheckpointVDSConsistency)
 	}
-	return fault("vds_unsupported", "vds %d is not supported", n)
+	return fault("vds_unsupported", "vds is not a supported value")
 }
 
 // checkCrit applies D6.4 to the encoded value of label 2: a non-empty array

@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
-
-	"github.com/stretchr/testify/assert"
 )
 
 func TestPosPeaks(t *testing.T) {
@@ -174,18 +172,6 @@ func TestTopPeak(t *testing.T) {
 			if got := TopPeak(i); got != want {
 				t.Errorf("TopPeak(%d) = %v, want %v", i, got, want)
 			}
-		})
-	}
-}
-func TestPeaks2(t *testing.T) {
-	for pos := uint64(1); pos <= 39; pos++ {
-		t.Run(fmt.Sprintf("Peaks2(%d)", pos), func(t *testing.T) {
-			fmt.Printf("Peaks2(mmrSize: %d):", pos)
-			peaks := PeaksOld(pos)
-			peaks2 := PosPeaks(pos)
-			assert.Equal(t, peaks, peaks2)
-			fmt.Printf(" %v", peaks)
-			fmt.Printf("\n")
 		})
 	}
 }

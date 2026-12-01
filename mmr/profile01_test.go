@@ -278,3 +278,25 @@ func TestVerifyInclusionRefusesOverlongPath(t *testing.T) {
 	require.False(t, ok)
 	require.ErrorIs(t, err, ErrPathTooLong)
 }
+
+func TestVerifyInclusionPeakValueOnlyAtItsOwnIndex(t *testing.T) {
+	var k kat01
+	loadJSON(t, "mmr-profile-01-known-answers.json", &k)
+	nodes := unhexAll(t, k.MMR39.Nodes)
+	store := sliceStore(nodes)
+	for _, row := range []struct {
+		name  string
+		node  []byte
+		index uint64
+	}{
+		{"height 2 peak at another height 2 index", nodes[37], 6},
+		{"height 2 peak beyond the mmr size", nodes[37], 1000},
+		{"height 0 peak at index 0", nodes[38], 0},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			ok, err := VerifyInclusion(store, sha256.New(), 39, row.node, row.index, nil)
+			require.False(t, ok)
+			require.ErrorIs(t, err, ErrVerifyInclusionFailed)
+		})
+	}
+}

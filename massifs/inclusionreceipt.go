@@ -42,15 +42,14 @@ const (
 var (
 	// ErrReceiptMalformed is returned for a receipt of inclusion that is not
 	// the form D10 fixes: an attached payload, not exactly one proof, the -00
-	// map-form proof, a path that is not an array of 32-byte elements, or any
-	// encoding that is not deterministic. The stable reason is
-	// receipt_malformed.
+	// map-form proof, a path that is not an array of 32-byte elements,
+	// ts-leaf-data on an interior node's proof (D10.1: it is present exactly
+	// for a leaf), or any encoding that is not deterministic. The stable
+	// reason is receipt_malformed.
 	ErrReceiptMalformed = errors.New("the inclusion receipt is malformed")
-	// ErrTsLeafDataUnsupported is returned when a proof's ts-leaf-data is
-	// absent or is not 0x01 followed by 8 bytes (ADR-0072 D1), and also when
-	// ts-leaf-data is present on a proof whose index is an interior node,
-	// since an entry is a leaf (spec section 4, layer C). The stable reason
-	// is ts_leaf_data_unsupported.
+	// ErrTsLeafDataUnsupported is returned when a leaf's ts-leaf-data is
+	// absent or is not 0x01 followed by 8 bytes (ADR-0072 D1, spec section
+	// 4). The stable reason is ts_leaf_data_unsupported.
 	ErrTsLeafDataUnsupported = errors.New("ts-leaf-data is not 0x01 followed by an 8 byte idtimestamp")
 	// ErrPathTooLong is returned when an inclusion path is longer than the 62
 	// bound allows (ADR-0072 D10.4). The stable reason is path_too_long.
@@ -435,15 +434,19 @@ func VerifyInclusionReceipt(
 	if err != nil {
 		return nil, err
 	}
+	// ts-leaf-data is present exactly for a leaf (D10.1), so on an interior
+	// node it is a malformed proof, whatever its shape. 2^64-1 is exempt:
+	// IndexHeight reports it as non-leaf, and V35 requires path_too_long for
+	// it. An interior node without ts-leaf-data names no entry, and the read
+	// below refuses it.
+	if len(r.Proof.TsLeafData) != 0 &&
+		r.Proof.Index != math.MaxUint64 && mmr.IndexHeight(r.Proof.Index) != 0 {
+		return nil, fmt.Errorf("%w: ts-leaf-data on interior mmr index %d",
+			ErrReceiptMalformed, r.Proof.Index)
+	}
 	idtimestamp, err := IDTimestampFromTsLeafData(r.Proof.TsLeafData)
 	if err != nil {
 		return nil, err
-	}
-	// An entry is a leaf (spec section 4). 2^64-1 is exempt: IndexHeight
-	// reports it as non-leaf, and V35 requires path_too_long for it.
-	if r.Proof.Index != math.MaxUint64 && mmr.IndexHeight(r.Proof.Index) != 0 {
-		return nil, fmt.Errorf("%w: mmr index %d is not a leaf",
-			ErrTsLeafDataUnsupported, r.Proof.Index)
 	}
 	leaf, err := mmr.LeafValue(r.Proof.Index, r.Proof.TsLeafData, entryDigest)
 	if err != nil {

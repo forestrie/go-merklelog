@@ -88,9 +88,9 @@ entries note the affected module.
     rebuilds the leaf with `mmr.LeafValue` from the entry-digest and the
     proof's index and ts-leaf-data, walks the one path with
     `mmr.IncludedRootChecked`, and checks the signature over the peak. It
-    returns `ErrPathTooLong`, `ErrReceiptMalformed` (a path element that is
-    not 32 bytes too), `ErrTsLeafDataUnsupported` (also for ts-leaf-data on
-    an interior-node proof), `ErrVDSUnsupported`,
+    returns `ErrPathTooLong`, `ErrReceiptMalformed` (also for a path element
+    that is not 32 bytes, and for ts-leaf-data on an interior-node proof),
+    `ErrTsLeafDataUnsupported`, `ErrVDSUnsupported`,
     `ErrProtectedHeaderInvalid`, or `ErrSealVerifyFailed`
     (`ErrSignatureMalleable` for a high-s signature).
   - `NewReceipt` returns the encoded receipt (`[]byte`), not a

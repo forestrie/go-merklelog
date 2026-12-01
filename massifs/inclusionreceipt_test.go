@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"math/big"
 	"os"
 	"testing"
@@ -324,6 +325,22 @@ func TestVerifyInclusionReceiptRefusesTsLeafDataOnAnInteriorNode(t *testing.T) {
 	require.NoError(t, err)
 	_, err = VerifyInclusionReceipt(receipt, verifier, make([]byte, 32))
 	require.ErrorIs(t, err, ErrTsLeafDataUnsupported)
+}
+
+// V35: the index 2^64-1 is path_too_long, not a leaf-index or signature
+// refusal.
+func TestVerifyInclusionReceiptRefusesTheMaximumIndexAsPathTooLong(t *testing.T) {
+	f := mp01Load(t)
+	verifier := mp01SealerVerifier(t, f)
+	protected := []byte{0xa2, 0x01, 0x26, 0x19, 0x01, 0x8b, 0x03}
+	receipt, err := EncodeInclusionReceipt(InclusionReceipt{
+		ProtectedHeader: protected,
+		Proof:           MMRiverInclusionProof{Index: math.MaxUint64, TsLeafData: NewTsLeafData(1)},
+		Signature:       make([]byte, 64),
+	})
+	require.NoError(t, err)
+	_, err = VerifyInclusionReceipt(receipt, verifier, make([]byte, 32))
+	require.ErrorIs(t, err, ErrPathTooLong)
 }
 
 func TestVerifyInclusionReceiptRequiresAVerifier(t *testing.T) {

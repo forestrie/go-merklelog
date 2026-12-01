@@ -22,7 +22,8 @@ var ErrVerifierRequired = errors.New("a COSE verifier is required to verify a ch
 // boundaries and still verify.
 const nodeWidth = sha256.Size
 
-// checkProtectedHeader requires the receipt's protected header to carry a
+// checkProtectedHeader walks the receipt's protected header (ADR-0072 D6, with
+// vds under policy, D7) and requires it to carry a
 // COSE algorithm (label 1) that decodes as a CBOR integer, and a tree-size-2
 // (ADR-0066) equal to the size the receipt's last consistency proof declares
 // and to a complete mmr size. The contract's header walk rejects a header
@@ -38,18 +39,23 @@ const nodeWidth = sha256.Size
 // size compared is the last proof's: an intermediate step is reached from
 // trusted state by the fold, and a receipt whose signed size named an
 // intermediate step would leave the final accumulator unsigned (ADR-0066 D2).
-func checkProtectedHeader(receipt *CheckpointReceipt) (size uint64, alg int64, err error) {
+func checkProtectedHeader(receipt *CheckpointReceipt, policy vdsPolicy) (size uint64, alg int64, err error) {
 	if len(receipt.Proofs) == 0 {
 		return 0, 0, ErrProofChainEmpty
 	}
-	alg, err = ProtectedHeaderAlgorithm(receipt.ProtectedHeader)
+	header, err := parseProtectedHeader(receipt.ProtectedHeader, policy)
 	if err != nil {
 		return 0, 0, err
 	}
-	signed, err := ProtectedHeaderTreeSize(receipt.ProtectedHeader)
-	if err != nil {
-		return 0, 0, err
+	if !header.hasAlg {
+		return 0, 0, fmt.Errorf("%w: protected header has no algorithm (label %d)",
+			ErrProtectedHeaderInvalid, checkpointLabelAlg)
 	}
+	alg = header.alg
+	if !header.hasTreeSize2 {
+		return 0, 0, fmt.Errorf("%w: label %d", ErrSignedSizeMissing, CheckpointLabelTreeSize2)
+	}
+	signed := header.treeSize2
 	size = receipt.Proofs[len(receipt.Proofs)-1].TreeSize2
 	if signed != size {
 		return 0, 0, fmt.Errorf(
@@ -178,7 +184,7 @@ func VerifyCheckpointReceipt(
 	if verifier == nil {
 		return nil, ErrVerifierRequired
 	}
-	size, alg, err := checkProtectedHeader(receipt)
+	size, alg, err := checkProtectedHeader(receipt, vdsTrusted)
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +230,13 @@ func VerifyCheckpointReceiptFromState(
 	if verifier == nil {
 		return nil, ErrVerifierRequired
 	}
-	size, alg, err := checkProtectedHeader(receipt)
+	// With no state to compare with, the header's vds must be a supported
+	// value and is thereafter the trusted one (ADR-0072 D7).
+	policy := vdsTrusted
+	if trustedSize == 0 {
+		policy = vdsSupported
+	}
+	size, alg, err := checkProtectedHeader(receipt, policy)
 	if err != nil {
 		return nil, err
 	}

@@ -237,10 +237,10 @@ func TestReceiptEncoderOrdersMapKeysBytewise(t *testing.T) {
 
 	// The decoder's re-encode check accepts the bytewise form and rejects
 	// the length-first form.
-	_, err = decodeProtectedHeader(got)
+	_, err = parseProtectedHeader(got, vdsIgnored)
 	require.NoError(t, err)
 	lengthFirst, err := hex.DecodeString("a22001181802")
 	require.NoError(t, err)
-	_, err = decodeProtectedHeader(lengthFirst)
+	_, err = parseProtectedHeader(lengthFirst, vdsIgnored)
 	require.ErrorIs(t, err, ErrProtectedHeaderInvalid)
 }

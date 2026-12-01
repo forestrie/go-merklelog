@@ -27,6 +27,6 @@ require (
 	github.com/fxamacker/cbor/v2 v2.7.0
 	github.com/ldclabs/cose/go v0.0.0-20221214142927-d22c1cfc2154
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // indirect
-	github.com/x448/float16 v0.8.4 // indirect
+	github.com/x448/float16 v0.8.4
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )

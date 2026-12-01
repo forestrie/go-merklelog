@@ -1,11 +1,9 @@
 package massifs
 
 import (
-	"bytes"
 	"crypto/elliptic"
 	"crypto/rand"
 	"fmt"
-	"math"
 	"math/big"
 
 	"github.com/fxamacker/cbor/v2"
@@ -204,100 +202,35 @@ func SignPeakReceipts(signer cose.Signer, kid []byte, accumulator [][]byte) ([][
 	return receipts, nil
 }
 
-// strictHeaderCBOR decodes protected headers: duplicate keys, indefinite
-// lengths and tags are rejected, so that the signed bytes have exactly one
-// reading. A canonical parser (the univocity contract's) and this reader
-// must agree on every accepted header.
-var strictHeaderCBOR cbor.DecMode
-
-func init() {
-	dm, err := cbor.DecOptions{
-		DupMapKey:   cbor.DupMapKeyEnforcedAPF,
-		IndefLength: cbor.IndefLengthForbidden,
-		TagsMd:      cbor.TagsForbidden,
-	}.DecMode()
-	if err != nil {
-		panic(fmt.Sprintf("massifs: strict cbor mode: %v", err))
-	}
-	strictHeaderCBOR = dm
-}
-
-// decodeProtectedHeader decodes a checkpoint receipt's protected header
-// strictly and requires it to be in canonical form: re-encoding the decoded
-// map must reproduce the input bytes, so a non-canonical integer encoding or
-// key order is rejected rather than read.
-func decodeProtectedHeader(protectedHeader []byte) (map[int64]any, error) {
-	var m map[int64]any
-	if err := strictHeaderCBOR.Unmarshal(protectedHeader, &m); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrProtectedHeaderInvalid, err)
-	}
-	canonical, err := canonicalReceiptCBOR.Marshal(m)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrProtectedHeaderInvalid, err)
-	}
-	if !bytes.Equal(canonical, protectedHeader) {
-		return nil, fmt.Errorf("%w: not canonical cbor", ErrProtectedHeaderInvalid)
-	}
-	// ADR-0066 D9: a label the verifier does not read may carry only an
-	// integer, a byte string, a text string, false/true/null or a float
-	// (shortest form, already enforced by the canonical re-encode above).
-	// Containers, tags, undefined and other simple values are rejected so
-	// that every verifier agrees on which headers are valid.
-	for label, v := range m {
-		switch v.(type) {
-		case int64, uint64, []byte, string, bool, nil, float64, float32:
-		default:
-			return nil, fmt.Errorf("%w: label %d carries a value type the profile excludes (%T)",
-				ErrProtectedHeaderInvalid, label, v)
-		}
-	}
-	return m, nil
-}
-
 // ProtectedHeaderAlgorithm reads the COSE algorithm from a checkpoint receipt's
-// protected header (label 1), as the contract does. Useful for consumers
-// selecting a verification path.
+// protected header (label 1), as the contract does. The header is walked under
+// ADR-0072 D6 first, so a header the profile refuses has no algorithm. Useful
+// for consumers selecting a verification path.
 func ProtectedHeaderAlgorithm(protectedHeader []byte) (int64, error) {
-	m, err := decodeProtectedHeader(protectedHeader)
+	h, err := parseProtectedHeader(protectedHeader, vdsIgnored)
 	if err != nil {
 		return 0, err
 	}
-	v, ok := m[checkpointLabelAlg]
-	if !ok {
+	if !h.hasAlg {
 		return 0, fmt.Errorf("%w: protected header has no algorithm (label %d)",
 			ErrProtectedHeaderInvalid, checkpointLabelAlg)
 	}
-	switch alg := v.(type) {
-	case int64:
-		return alg, nil
-	case uint64:
-		if alg > math.MaxInt64 {
-			return 0, fmt.Errorf("%w: algorithm %d out of range", ErrProtectedHeaderInvalid, alg)
-		}
-		return int64(alg), nil
-	default:
-		return 0, fmt.Errorf("%w: algorithm is not an integer", ErrProtectedHeaderInvalid)
-	}
+	return h.alg, nil
 }
 
 // ProtectedHeaderTreeSize reads the signed tree-size-2 from a checkpoint
 // receipt's protected header (label CheckpointLabelTreeSize2, ADR-0066). It
 // returns ErrSignedSizeMissing when the label is absent, which is the case
 // for any header signed before ADR-0066 (the {1, 395} form), and
-// ErrProtectedHeaderInvalid when the header is not canonical or the value is
-// not an unsigned integer.
+// ErrProtectedHeaderInvalid when the header is not deterministic CBOR under
+// ADR-0072 D6 or the value is not an unsigned integer.
 func ProtectedHeaderTreeSize(protectedHeader []byte) (uint64, error) {
-	m, err := decodeProtectedHeader(protectedHeader)
+	h, err := parseProtectedHeader(protectedHeader, vdsIgnored)
 	if err != nil {
 		return 0, err
 	}
-	v, ok := m[CheckpointLabelTreeSize2]
-	if !ok {
+	if !h.hasTreeSize2 {
 		return 0, fmt.Errorf("%w: label %d", ErrSignedSizeMissing, CheckpointLabelTreeSize2)
 	}
-	size, ok := v.(uint64)
-	if !ok {
-		return 0, fmt.Errorf("%w: tree-size-2 is not an unsigned integer", ErrProtectedHeaderInvalid)
-	}
-	return size, nil
+	return h.treeSize2, nil
 }

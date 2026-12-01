@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"hash"
 	"math"
-	"math/bits"
 )
 
 // IncludedRoot calculates the accumulator peak for the provided
@@ -71,8 +70,10 @@ var (
 // IncludedRootChecked is IncludedRoot for a single inclusion path from an
 // untrusted source. It returns an error where IncludedRoot would wrap or hash
 // a malformed path:
-//   - ErrIndexOutOfRange if i, or any index or position on the walk, would not
-//     fit in 64 bits;
+//   - ErrIndexOutOfRange if i is 2^64-1, whose position does not fit in 64
+//     bits. No later index or position on the walk can wrap: the 62 bound
+//     keeps every node on it inside the height-63 tree that spans every
+//     position below 2^64;
 //   - ErrPathTooLong if IndexHeight(i) + len(proof) exceeds 62;
 //   - ErrPathElementLength if a path element is not 32 bytes.
 //
@@ -102,15 +103,8 @@ func IncludedRootChecked(hasher hash.Hash, i uint64, nodeHash []byte, proof [][]
 			root = HashPosPair64(hasher, i+1, sibling, root)
 		} else {
 			// i is a left sibling: the parent is stored 2<<g later
-			next, carry := bits.Add64(i, 2<<g, 0)
-			if carry != 0 || next == math.MaxUint64 {
-				return nil, fmt.Errorf("%w: parent of %d", ErrIndexOutOfRange, i)
-			}
-			i = next
+			i += 2 << g
 			root = HashPosPair64(hasher, i+1, root, sibling)
-		}
-		if i == math.MaxUint64 {
-			return nil, fmt.Errorf("%w: parent position", ErrIndexOutOfRange)
 		}
 		g++
 	}

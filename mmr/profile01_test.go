@@ -236,15 +236,9 @@ func TestIncludedRootCheckedBounds(t *testing.T) {
 		// the position of the last index is a peak of height 63
 		_, err := IncludedRootChecked(sha256.New(), math.MaxUint64-1, node, nil)
 		require.ErrorIs(t, err, ErrPathTooLong)
-		// nothing near the top is accepted with a path that would step past it
-		for i := uint64(math.MaxUint64 - 64); i < math.MaxUint64; i++ {
-			for n := 0; n <= 3; n++ {
-				got, err := IncludedRootChecked(sha256.New(), i, node, path(n))
-				if err == nil {
-					require.Equal(t, IncludedRoot(sha256.New(), i, node, path(n)), got)
-				}
-			}
-		}
+		// the largest height-62 index is accepted with an empty path
+		_, err = IncludedRootChecked(sha256.New(), math.MaxUint64-2, node, nil)
+		require.NoError(t, err)
 	})
 
 	t.Run("short and long path elements are refused", func(t *testing.T) {

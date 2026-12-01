@@ -351,9 +351,10 @@ func (n massifNodes) Append(value []byte) (uint64, error) {
 // The leaf is mmr.LeafValue(i, tsLeafData, entryDigest), where i is derived
 // here from the massif context, so a caller can neither supply a precomputed
 // leaf nor a stale index. Every call recomputes i: after ErrMassifFull the
-// caller commits the full massif, calls StartNextMassif and calls again, and
-// the leaf is bound to its index in the next massif. A failed batch that is
-// redelivered lands at new indices and is bound to those.
+// caller commits the full massif, calls InitAppendContext (which calls
+// StartNextMassif and rebuilds the peak stack the new massif needs) and
+// calls again, and the leaf is bound to its index in the next massif. A
+// failed batch that is redelivered lands at new indices and is bound to those.
 //
 // tsLeafData must be 0x01 followed by the 8 byte idtimestamp, the only form a
 // Forestrie leaf takes (ADR-0072 D1); any other shape is refused with

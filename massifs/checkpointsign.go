@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 
+	"github.com/forestrie/go-merklelog/mmr"
 	"github.com/fxamacker/cbor/v2"
 	"github.com/veraison/go-cose"
 )
@@ -42,17 +43,24 @@ type CheckpointSignOption func(*checkpointSignOptions)
 type checkpointSignOptions struct {
 	peakReceipts bool
 	kid          []byte
+	tsLeafData   []byte
 	extras       map[int64]cbor.RawMessage
 }
 
 // WithPeakReceipts requests one pre-signed peak inclusion receipt per
 // accumulator peak, carried under the private SealPeakReceiptsLabel in the
-// checkpoint's unprotected header. kid identifies the signing key in each
-// receipt's protected header (label 4); it may be nil. See SignPeakReceipts.
-func WithPeakReceipts(kid []byte) CheckpointSignOption {
+// checkpoint's unprotected header (ADR-0072 D9). kid identifies the signing
+// key in each receipt's protected header (label 4); it may be nil.
+//
+// Each peak's node index is derived from the sealed size. The caller supplies
+// only the ts-leaf-data (NewTsLeafData) of the leaf that is a height-0 peak:
+// required when the sealed size has one, which is when its leaf count is odd,
+// and refused when it has none. See signPeakReceipts.
+func WithPeakReceipts(kid []byte, heightZeroTsLeafData []byte) CheckpointSignOption {
 	return func(o *checkpointSignOptions) {
 		o.peakReceipts = true
 		o.kid = kid
+		o.tsLeafData = heightZeroTsLeafData
 	}
 }
 
@@ -141,7 +149,8 @@ func SignCheckpointReceiptChain(
 		extras[label] = value
 	}
 	if options.peakReceipts {
-		receipts, err := SignPeakReceipts(signer, options.kid, accumulator)
+		receipts, err := signPeakReceipts(
+			signer, options.kid, proofs[len(proofs)-1].TreeSize2, options.tsLeafData, accumulator)
 		if err != nil {
 			return nil, err
 		}
@@ -157,11 +166,18 @@ func SignCheckpointReceiptChain(
 	return EncodeCheckpointReceiptChain(protected, proofs, signature, extras)
 }
 
-// SignPeakReceipts signs one peak inclusion receipt per accumulator peak: a
-// tagged COSE_Sign1 with a detached payload (the peak node value, per the
-// draft-bryce Receipt of Inclusion) and an empty unprotected header. Proofs
-// of inclusion for individual entries are attached to the unprotected header
-// on demand, trustlessly, by whoever holds the log data (see NewReceipt).
+// signPeakReceipts signs one -01 receipt of inclusion per accumulator peak
+// (ADR-0072 D9): a tagged COSE_Sign1 with a detached payload (the peak node
+// value, per the draft-bryce Receipt of Inclusion) and the empty-path proof of
+// the peak in its unprotected header. A holder mints a receipt for any node
+// under the peak by replacing that proof (see NewReceipt).
+//
+// It is unexported so that peaks are signed only with the receipt of
+// consistency that signs their accumulator, as -01 section 6 requires, and
+// each peak's node index is derived from the sealed size, never supplied.
+// tsLeafData is the ts-leaf-data of the one leaf that is a peak, which exists
+// when the sealed size has a height-0 peak and is then required; every other
+// peak is an interior node and carries none.
 //
 // It is a specific property of MMR based logs that inclusion proofs always
 // lead to an accumulator peak, so signing each peak once pre-signs a receipt
@@ -170,10 +186,32 @@ func SignCheckpointReceiptChain(
 // peak for any element changes less and less frequently (log base 2) as the
 // log grows, so old receipts remain useful.
 //
-// The protected header is slim - {1: alg, 395: vds, 4: kid} - carrying no key
+// The protected header is slim - {1: alg, 4: kid, 395: vds} - carrying no key
 // material; verifiers obtain the log's public key the same way as for the
 // checkpoint itself. kid may be nil, in which case label 4 is omitted.
-func SignPeakReceipts(signer cose.Signer, kid []byte, accumulator [][]byte) ([][]byte, error) {
+func signPeakReceipts(
+	signer cose.Signer, kid []byte, size uint64, tsLeafData []byte, accumulator [][]byte,
+) ([][]byte, error) {
+	if size == 0 {
+		return nil, fmt.Errorf("peak receipts: the empty tree has no peaks")
+	}
+	positions := mmr.Peaks(size - 1)
+	if len(positions) == 0 || len(positions) != len(accumulator) {
+		return nil, fmt.Errorf(
+			"peak receipts: sealed size %d has %d peaks, the accumulator has %d",
+			size, len(positions), len(accumulator))
+	}
+	leafPeak := mmr.IndexHeight(positions[len(positions)-1]) == 0
+	switch {
+	case leafPeak:
+		if _, err := IDTimestampFromTsLeafData(tsLeafData); err != nil {
+			return nil, fmt.Errorf("peak receipts: sealed size %d ends in a leaf peak: %w", size, err)
+		}
+	case len(tsLeafData) != 0:
+		return nil, fmt.Errorf(
+			"peak receipts: ts-leaf-data supplied but sealed size %d has no height-0 peak", size)
+	}
+
 	headers := map[int64]any{
 		checkpointLabelAlg: int64(signer.Algorithm()),
 		checkpointLabelVDS: CheckpointVDSConsistency,
@@ -193,8 +231,12 @@ func SignPeakReceipts(signer cose.Signer, kid []byte, accumulator [][]byte) ([][
 			return nil, fmt.Errorf("sign peak receipt %d: %w", i, err)
 		}
 		signature = normalizeSignatureLowS(signer.Algorithm(), signature)
-		sign1 := []any{protected, map[int64]cbor.RawMessage{}, nil, signature}
-		receipts[i], err = canonicalReceiptCBOR.Marshal(cbor.Tag{Number: 18, Content: sign1})
+		proof := MMRiverInclusionProof{Index: positions[i], InclusionPath: [][]byte{}}
+		if i == len(accumulator)-1 && leafPeak {
+			proof.TsLeafData = tsLeafData
+		}
+		receipts[i], err = EncodeInclusionReceipt(InclusionReceipt{
+			ProtectedHeader: protected, Proof: proof, Signature: signature})
 		if err != nil {
 			return nil, fmt.Errorf("encode peak receipt %d: %w", i, err)
 		}

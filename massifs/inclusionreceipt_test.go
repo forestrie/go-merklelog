@@ -1,0 +1,277 @@
+package massifs
+
+// Consumes the -01 receipt vectors (forestrie/protocol
+// vectors/fixtures/mmr-profile-01.json): peak_receipts, the checkpoint that
+// carries them, and inclusion_receipts. The copy under testdata/ is protocol
+// commit e4da08d's; a row this package cannot pass is a defect here, never a
+// reason to edit the copy.
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"math/big"
+	"os"
+	"testing"
+
+	"github.com/forestrie/go-merklelog/mmr"
+	"github.com/stretchr/testify/require"
+	"github.com/veraison/go-cose"
+)
+
+const mmrProfile01VectorsSHA256 = "733699691ad04574cebe4344158c1dd422174c4d28e69c524616597417395b21"
+
+type mp01File struct {
+	Keys struct {
+		Sealer struct {
+			PublicXHex string `json:"public_x_hex"`
+			PublicYHex string `json:"public_y_hex"`
+			KidHex     string `json:"kid_hex"`
+		} `json:"sealer"`
+	} `json:"keys"`
+	Log struct {
+		Entries []struct {
+			MMRIndex      uint64 `json:"mmr_index"`
+			TsLeafDataHex string `json:"ts_leaf_data_hex"`
+		} `json:"entries"`
+		Size        uint64   `json:"size"`
+		NodesHex    []string `json:"nodes_hex"`
+		Accumulator struct {
+			PeakIndices []uint64 `json:"peak_indices"`
+			PeaksHex    []string `json:"peaks_hex"`
+		} `json:"accumulator"`
+	} `json:"log"`
+	Checkpoint struct {
+		ReceiptHex string `json:"receipt_hex"`
+	} `json:"checkpoint"`
+	PeakReceipts []struct {
+		Name       string `json:"name"`
+		PeakIndex  uint64 `json:"peak_index"`
+		PeakHex    string `json:"peak_hex"`
+		ReceiptHex string `json:"receipt_hex"`
+	} `json:"peak_receipts"`
+	InclusionReceipts []struct {
+		Name  string `json:"name"`
+		Entry struct {
+			EntryDigestHex string `json:"entry_digest_hex"`
+		} `json:"entry"`
+		ReceiptHex string `json:"receipt_hex"`
+		Expect     struct {
+			Result  string `json:"result"`
+			PeakHex string `json:"peak_hex"`
+			Reason  string `json:"reason"`
+		} `json:"expect"`
+	} `json:"inclusion_receipts"`
+}
+
+func mp01Load(t *testing.T) *mp01File {
+	t.Helper()
+	data, err := os.ReadFile("testdata/mmr-profile-01.json")
+	require.NoError(t, err)
+	sum := sha256.Sum256(data)
+	require.Equal(t, mmrProfile01VectorsSHA256, hex.EncodeToString(sum[:]),
+		"testdata copy differs from the protocol pin")
+	var f mp01File
+	require.NoError(t, json.Unmarshal(data, &f))
+	return &f
+}
+
+func mp01SealerVerifier(t *testing.T, f *mp01File) cose.Verifier {
+	t.Helper()
+	pub := &ecdsa.PublicKey{Curve: elliptic.P256(),
+		X: new(big.Int).SetBytes(kat39Bytes(t, f.Keys.Sealer.PublicXHex)),
+		Y: new(big.Int).SetBytes(kat39Bytes(t, f.Keys.Sealer.PublicYHex))}
+	v, err := cose.NewVerifier(cose.AlgorithmES256, pub)
+	require.NoError(t, err)
+	return v
+}
+
+// Every inclusion_receipts row, verified as a Forestrie verifier does: the
+// entry-digest is the caller's, the rest comes from the receipt.
+func TestMMRProfile01InclusionReceipts(t *testing.T) {
+	f := mp01Load(t)
+	verifier := mp01SealerVerifier(t, f)
+	require.NotEmpty(t, f.InclusionReceipts)
+
+	reasons := map[string]error{
+		"path_too_long":            ErrPathTooLong,
+		"ts_leaf_data_unsupported": ErrTsLeafDataUnsupported,
+		"receipt_malformed":        ErrReceiptMalformed,
+		"vds_unsupported":          ErrVDSUnsupported,
+		"signature_invalid":        ErrSealVerifyFailed,
+		"signature_malleable":      ErrSignatureMalleable,
+	}
+	for _, row := range f.InclusionReceipts {
+		t.Run(row.Name, func(t *testing.T) {
+			got, err := VerifyInclusionReceipt(
+				kat39Bytes(t, row.ReceiptHex), verifier, kat39Bytes(t, row.Entry.EntryDigestHex))
+			switch row.Expect.Result {
+			case "accept":
+				require.NoError(t, err)
+				require.Equal(t, row.Expect.PeakHex, hex.EncodeToString(got.Peak))
+			case "reject":
+				want, ok := reasons[row.Expect.Reason]
+				require.True(t, ok, "unknown reason %s", row.Expect.Reason)
+				require.ErrorIs(t, err, want)
+				if row.Expect.Reason == "signature_invalid" {
+					require.NotErrorIs(t, err, ErrSignatureMalleable)
+				}
+			default:
+				t.Fatalf("unknown result %s", row.Expect.Result)
+			}
+		})
+	}
+}
+
+// A path element that is not 32 bytes is receipt_malformed, short, long or
+// empty alike; the proof is refused before any hash is taken over it.
+func TestInclusionReceiptRefusesWrongLengthPathElements(t *testing.T) {
+	f := mp01Load(t)
+	verifier := mp01SealerVerifier(t, f)
+	seen := 0
+	for _, row := range f.InclusionReceipts {
+		switch row.Name {
+		case "reject/short-path-element", "reject/long-path-element", "reject/empty-path-element":
+			seen++
+			_, err := VerifyInclusionReceipt(
+				kat39Bytes(t, row.ReceiptHex), verifier, kat39Bytes(t, row.Entry.EntryDigestHex))
+			require.ErrorIs(t, err, ErrReceiptMalformed, row.Name)
+		}
+	}
+	require.Equal(t, 3, seen)
+}
+
+// The vectors' peak receipts verify as they are: an empty path, the peak as
+// the node value, the signature over the peak; and the checkpoint carries
+// them at -65931 in accumulator order.
+func TestMMRProfile01PeakReceipts(t *testing.T) {
+	f := mp01Load(t)
+	verifier := mp01SealerVerifier(t, f)
+
+	checkpoint, err := DecodeCheckpointReceipt(kat39Bytes(t, f.Checkpoint.ReceiptHex))
+	require.NoError(t, err)
+	require.Len(t, checkpoint.PeakReceipts, len(f.PeakReceipts))
+
+	for i, row := range f.PeakReceipts {
+		require.Equal(t, row.ReceiptHex, hex.EncodeToString(checkpoint.PeakReceipts[i]), row.Name)
+
+		r, header, err := decodeForVerification(kat39Bytes(t, row.ReceiptHex))
+		require.NoError(t, err, row.Name)
+		require.Equal(t, row.PeakIndex, r.Proof.Index, row.Name)
+		require.Empty(t, r.Proof.InclusionPath, row.Name)
+		peak, err := verifyInclusionPath(r, header, kat39Bytes(t, row.PeakHex), verifier)
+		require.NoError(t, err, row.Name)
+		require.Equal(t, row.PeakHex, hex.EncodeToString(peak), row.Name)
+	}
+}
+
+// The consistency-receipt path signs the vectors' peak receipts: every byte
+// but the signature (which a fresh key and a hedged ECDSA make differ) is the
+// vectors', so each peak's node index, the leaf peak's ts-leaf-data and the
+// protected header are what -01 and ADR-0072 D9 fix.
+func TestSignedPeakReceiptsMatchTheVectors(t *testing.T) {
+	f := mp01Load(t)
+	store := &memNodes{}
+	for _, h := range f.Log.NodesHex {
+		store.nodes = append(store.nodes, kat39Bytes(t, h))
+	}
+	accumulator, err := mmr.PeakHashes(store, f.Log.Size-1)
+	require.NoError(t, err)
+	proof, err := BuildConsistencyProof(store, 0, f.Log.Size)
+	require.NoError(t, err)
+
+	signer, verifier := newES256Signer(t)
+	last := f.Log.Entries[len(f.Log.Entries)-1]
+	data, err := SignCheckpointReceipt(signer, proof, accumulator,
+		WithPeakReceipts(kat39Bytes(t, f.Keys.Sealer.KidHex), kat39Bytes(t, last.TsLeafDataHex)))
+	require.NoError(t, err)
+	checkpoint, err := DecodeCheckpointReceipt(data)
+	require.NoError(t, err)
+	require.Len(t, checkpoint.PeakReceipts, len(f.PeakReceipts))
+
+	for i, row := range f.PeakReceipts {
+		want, err := DecodeInclusionReceipt(kat39Bytes(t, row.ReceiptHex))
+		require.NoError(t, err)
+		got, header, err := decodeForVerification(checkpoint.PeakReceipts[i])
+		require.NoError(t, err, row.Name)
+		require.Equal(t, want.ProtectedHeader, got.ProtectedHeader, row.Name)
+		require.Equal(t, want.Proof, got.Proof, row.Name)
+		_, err = verifyInclusionPath(got, header, accumulator[i], verifier)
+		require.NoError(t, err, row.Name)
+	}
+}
+
+// The caller supplies ts-leaf-data only for a height-0 peak: required when
+// the sealed size has one, refused when it has none, and read strictly.
+func TestSignPeakReceiptsTsLeafDataFollowsTheSealedSize(t *testing.T) {
+	signer, _ := newES256Signer(t)
+	seal := func(nLeaves int, ts []byte) error {
+		store, sizes := newFixtureMMR(t, nLeaves)
+		size := sizes[nLeaves-1]
+		proof, err := BuildConsistencyProof(store, 0, size)
+		require.NoError(t, err)
+		accumulator, err := mmr.PeakHashes(store, size-1)
+		require.NoError(t, err)
+		_, err = SignCheckpointReceipt(signer, proof, accumulator, WithPeakReceipts(nil, ts))
+		return err
+	}
+
+	// 3 leaves: MMR(4) ends in a leaf peak. 4 leaves: MMR(7) is one peak.
+	require.NoError(t, seal(3, NewTsLeafData(9)))
+	require.ErrorIs(t, seal(3, nil), ErrTsLeafDataUnsupported)
+	require.ErrorIs(t, seal(3, []byte{0x02, 0, 0, 0, 0, 0, 0, 0, 9}), ErrTsLeafDataUnsupported)
+	require.ErrorIs(t, seal(3, NewTsLeafData(9)[:8]), ErrTsLeafDataUnsupported)
+	require.NoError(t, seal(4, nil))
+	require.ErrorContains(t, seal(4, NewTsLeafData(9)), "no height-0 peak")
+}
+
+func TestInclusionProofEncoding(t *testing.T) {
+	node := func(b byte) []byte { return append(make([]byte, 31), b) }
+
+	t.Run("a leaf carries ts-leaf-data after its path", func(t *testing.T) {
+		p := MMRiverInclusionProof{
+			Index: 3, InclusionPath: [][]byte{node(1), node(2)}, TsLeafData: NewTsLeafData(7)}
+		enc, err := EncodeInclusionProof(p)
+		require.NoError(t, err)
+		got, err := DecodeInclusionProof(enc)
+		require.NoError(t, err)
+		require.Equal(t, p, got)
+	})
+
+	t.Run("ts-leaf-data is omitted when empty, and an empty path is an array", func(t *testing.T) {
+		enc, err := EncodeInclusionProof(MMRiverInclusionProof{Index: 6})
+		require.NoError(t, err)
+		// bstr(3) of [6, []]
+		require.Equal(t, "43820680", hex.EncodeToString(enc))
+		got, err := DecodeInclusionProof(enc)
+		require.NoError(t, err)
+		require.Equal(t, uint64(6), got.Index)
+		require.Empty(t, got.InclusionPath)
+		require.Empty(t, got.TsLeafData)
+	})
+
+	t.Run("decoding is strict", func(t *testing.T) {
+		for name, enc := range map[string]string{
+			"the -00 map form":                  "45a201060280",
+			"an empty ts-leaf-data written out": "4483068040",
+			"a non-shortest index":              "4482180680",
+			"a null path":                       "438206f6",
+			"a path of integers":                "4482068101",
+			"ts-leaf-data that is not a bstr":   "4483068001",
+			"trailing bytes after the proof":    "4382068000",
+			"not a byte string":                 "820680",
+		} {
+			raw, err := hex.DecodeString(enc)
+			require.NoError(t, err, name)
+			_, err = DecodeInclusionProof(raw)
+			require.ErrorIs(t, err, ErrReceiptMalformed, name)
+		}
+	})
+}
+
+func TestVerifyInclusionReceiptRequiresAVerifier(t *testing.T) {
+	_, err := VerifyInclusionReceipt(nil, nil, make([]byte, 32))
+	require.ErrorIs(t, err, ErrVerifierRequired)
+}

@@ -5,143 +5,195 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/fxamacker/cbor/v2"
 
-	commoncbor "github.com/forestrie/go-merklelog/massifs/cbor"
 	commoncose "github.com/forestrie/go-merklelog/massifs/cose"
 	"github.com/forestrie/go-merklelog/mmr"
 	"github.com/stretchr/testify/require"
 	"github.com/veraison/go-cose"
 )
 
-// The sealer opts in to pre-signed peak receipts: one detached-payload
-// COSE_Sign1 per accumulator peak rides the checkpoint's unprotected header
-// under the private SealPeakReceiptsLabel, with a slim {alg, vds, kid}
-// protected header. Each signature verifies over the peak it commits to.
-func TestSignCheckpointReceiptWithPeakReceipts(t *testing.T) {
-	store, sizes := newFixtureMMR(t, 7)
+// -01 fixture: a first massif at the v2 layout (it has a leaf table) holding
+// nLeaves leaves, each leaf the -01 value at the node index it is stored at.
+type receiptFixture struct {
+	mc        MassifContext
+	digests   [][]byte
+	idstamps  []uint64
+	leafIndex []uint64
+}
 
+func newReceiptFixture(t *testing.T, nLeaves int) *receiptFixture {
+	t.Helper()
+	mc, err := CreateFirstMassifContext(context.Background(), 1, 3)
+	require.NoError(t, err)
+	f := &receiptFixture{mc: mc}
+	for i := range nLeaves {
+		digest := sha256.Sum256([]byte(fmt.Sprintf("entry %d", i)))
+		idtimestamp := uint64(0x019ad40000000000) + uint64(i)
+		index := f.mc.RangeCount()
+		leaf, err := mmr.LeafValue(index, NewTsLeafData(idtimestamp), digest[:])
+		require.NoError(t, err)
+		_, err = f.mc.AddHashedLeaf(sha256.New(), idtimestamp, nil, nil, nil, leaf)
+		require.NoError(t, err)
+		f.digests = append(f.digests, digest[:])
+		f.idstamps = append(f.idstamps, idtimestamp)
+		f.leafIndex = append(f.leafIndex, index)
+	}
+	return f
+}
+
+// seal signs the fixture's whole range, with peak receipts when asked.
+func (f *receiptFixture) seal(t *testing.T, signer cose.Signer, peakReceipts bool) []byte {
+	t.Helper()
+	proof, err := BuildConsistencyProof(&f.mc, 0, f.mc.RangeCount())
+	require.NoError(t, err)
+	accumulator, err := mmr.PeakHashes(&f.mc, f.mc.RangeCount()-1)
+	require.NoError(t, err)
+	var opts []CheckpointSignOption
+	if peakReceipts {
+		var ts []byte
+		if mmr.IndexHeight(mmr.Peaks(f.mc.RangeCount() - 1)[len(accumulator)-1]) == 0 {
+			ts = NewTsLeafData(f.idstamps[len(f.idstamps)-1])
+		}
+		opts = append(opts, WithPeakReceipts([]byte("log-key-1"), ts))
+	}
+	signed, err := SignCheckpointReceipt(signer, proof, accumulator, opts...)
+	require.NoError(t, err)
+	return signed
+}
+
+// The sealer opts in to pre-signed peak receipts: one -01 receipt of
+// inclusion per accumulator peak rides the checkpoint's unprotected header
+// under the private SealPeakReceiptsLabel, with a slim {alg, kid, vds}
+// protected header and the empty-path proof of the peak. Each signature
+// verifies over the peak it commits to.
+func TestSignCheckpointReceiptWithPeakReceipts(t *testing.T) {
+	f := newReceiptFixture(t, 3)
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	signer := commoncose.NewTestCoseSigner(t, *key)
 	verifier := newES256Verifier(t, &key.PublicKey)
 
-	proof, err := BuildConsistencyProof(store, 0, sizes[6])
-	require.NoError(t, err)
-	accumulator, err := mmr.PeakHashes(store, sizes[6]-1)
+	accumulator, err := mmr.PeakHashes(&f.mc, f.mc.RangeCount()-1)
 	require.NoError(t, err)
 	require.Greater(t, len(accumulator), 1, "fixture must have multiple peaks")
+	positions := mmr.Peaks(f.mc.RangeCount() - 1)
 
-	kid := []byte("log-key-1")
-	data, err := SignCheckpointReceipt(signer, proof, accumulator, WithPeakReceipts(kid))
-	require.NoError(t, err)
-
-	r, err := DecodeCheckpointReceipt(data)
+	r, err := DecodeCheckpointReceipt(f.seal(t, signer, true))
 	require.NoError(t, err)
 	require.Len(t, r.PeakReceipts, len(accumulator))
 
 	for i, receiptBytes := range r.PeakReceipts {
-		msg, err := commoncose.NewCoseSign1MessageFromCBOR(
-			receiptBytes, commoncose.WithDecOptions(commoncbor.DecOptions))
-		require.NoError(t, err)
+		receipt, header, err := decodeForVerification(receiptBytes)
+		require.NoError(t, err, "peak receipt %d", i)
+		require.Equal(t, int64(cose.AlgorithmES256), header.alg)
 
-		alg, err := msg.Headers.Protected.Algorithm()
-		require.NoError(t, err)
-		require.Equal(t, cose.AlgorithmES256, alg)
-		require.Equal(t, kid, msg.Headers.Protected[cose.HeaderLabelKeyID],
+		var protected map[int64]any
+		require.NoError(t, cbor.Unmarshal(receipt.ProtectedHeader, &protected))
+		require.Equal(t, []byte("log-key-1"), protected[int64(cose.HeaderLabelKeyID)],
 			"peak receipt %d must carry the signing key id", i)
-		_, hasCWT := msg.Headers.Protected[commoncose.HeaderLabelCWTClaims]
-		require.False(t, hasCWT, "slim peak receipts carry no CWT key material")
+		require.NotContains(t, protected, commoncose.HeaderLabelCWTClaims,
+			"slim peak receipts carry no CWT key material")
 
-		// The detached payload is the peak itself (draft-bryce Receipt of
-		// Inclusion); reattach it and verify the signature.
-		msg.Payload = accumulator[i]
-		require.NoError(t, msg.Verify(nil, verifier), "peak receipt %d signature", i)
+		// The proof is the one a minter would write for the peak: its node
+		// index from the sealed size, an empty path, and ts-leaf-data only
+		// when the peak is a leaf.
+		require.Equal(t, positions[i], receipt.Proof.Index)
+		require.Empty(t, receipt.Proof.InclusionPath)
+		if i == len(positions)-1 {
+			require.Equal(t, NewTsLeafData(f.idstamps[2]), receipt.Proof.TsLeafData)
+		} else {
+			require.Empty(t, receipt.Proof.TsLeafData)
+		}
+
+		got, err := verifyInclusionPath(receipt, header, accumulator[i], verifier)
+		require.NoError(t, err, "peak receipt %d signature", i)
+		require.Equal(t, accumulator[i], got)
 
 		// A different peak must not verify.
-		msg.Payload = accumulator[(i+1)%len(accumulator)]
-		require.Error(t, msg.Verify(nil, verifier))
+		_, err = verifyInclusionPath(receipt, header, accumulator[(i+1)%len(accumulator)], verifier)
+		require.Error(t, err)
 	}
 
 	// Peak receipts are strictly opt-in.
-	data, err = SignCheckpointReceipt(signer, proof, accumulator)
-	require.NoError(t, err)
-	r, err = DecodeCheckpointReceipt(data)
+	r, err = DecodeCheckpointReceipt(f.seal(t, signer, false))
 	require.NoError(t, err)
 	require.Empty(t, r.PeakReceipts)
 }
 
 // Any holder of the checkpoint and replicated massif data mints a verifiable
 // receipt of inclusion for any node under the seal, offline, with no signing
-// key involved.
+// key involved. A leaf's receipt carries the ts-leaf-data its leaf was built
+// from, read from the massif's leaf table, so the verifier needs only the
+// entry-digest.
 func TestNewReceiptMintsVerifiableInclusionReceipts(t *testing.T) {
-	mc := buildLegacyBlobMassif0(t, 1 /*blobVersion*/, 3 /*massifHeight*/, 3 /*leaves*/)
-
+	f := newReceiptFixture(t, 3)
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	signer := commoncose.NewTestCoseSigner(t, *key)
 	verifier := newES256Verifier(t, &key.PublicKey)
-
-	proof, err := BuildConsistencyProof(&mc, 0, mc.RangeCount())
-	require.NoError(t, err)
-	accumulator, err := mmr.PeakHashes(&mc, mc.RangeCount()-1)
-	require.NoError(t, err)
-	require.Greater(t, len(accumulator), 1, "fixture must exercise peak selection")
-
-	signed, err := SignCheckpointReceipt(signer, proof, accumulator, WithPeakReceipts([]byte("log-key-1")))
-	require.NoError(t, err)
-	store := newMemStore(mc.Data, signed)
+	store := newMemStore(f.mc.Data, f.seal(t, signer, true))
 
 	// Every node under the seal is receiptable, not just leaves.
-	for mmrIndex := range mc.RangeCount() {
-		candidate, err := mc.Get(mmrIndex)
+	for mmrIndex := range f.mc.RangeCount() {
+		receiptBytes, err := NewReceipt(context.Background(), store, verifier, 3, mmrIndex)
 		require.NoError(t, err)
 
-		receipt, err := NewReceipt(context.Background(), store, verifier, 3, mmrIndex)
-		require.NoError(t, err)
-
-		// Round-trip the receipt as a relying party would receive it.
-		encoded, err := receipt.MarshalCBOR()
-		require.NoError(t, err)
-		decoded, err := commoncose.NewCoseSign1MessageFromCBOR(
-			encoded, commoncose.WithDecOptions(commoncbor.DecOptions))
-		require.NoError(t, err)
-
-		ok, root, err := VerifySignedInclusionReceipt(context.Background(), decoded, verifier, candidate)
+		receipt, header, err := decodeForVerification(receiptBytes)
 		require.NoError(t, err, "receipt for mmr index %d", mmrIndex)
-		require.True(t, ok)
-		require.NotEmpty(t, root)
+		require.Equal(t, mmrIndex, receipt.Proof.Index)
 
-		// A tampered candidate must not verify.
-		tampered := append([]byte(nil), candidate...)
-		tampered[0] ^= 0x01
-		ok, _, err = VerifySignedInclusionReceipt(context.Background(), decoded, verifier, tampered)
-		require.False(t, ok)
-		require.Error(t, err)
+		if mmr.IndexHeight(mmrIndex) != 0 {
+			require.Empty(t, receipt.Proof.TsLeafData, "an interior node carries no ts-leaf-data")
+			node, err := f.mc.Get(mmrIndex)
+			require.NoError(t, err)
+			_, err = verifyInclusionPath(receipt, header, node, verifier)
+			require.NoError(t, err, "interior node %d", mmrIndex)
+			continue
+		}
+
+		ordinal := slices.Index(f.leafIndex, mmrIndex)
+		require.GreaterOrEqual(t, ordinal, 0)
+		verified, err := VerifyInclusionReceipt(receiptBytes, verifier, f.digests[ordinal])
+		require.NoError(t, err, "leaf %d", mmrIndex)
+		require.Equal(t, mmrIndex, verified.MMRIndex)
+		require.Equal(t, f.idstamps[ordinal], verified.IDTimestamp)
+
+		// Another entry's digest must not verify.
+		_, err = VerifyInclusionReceipt(receiptBytes, verifier, f.digests[(ordinal+1)%3])
+		require.ErrorIs(t, err, ErrSealVerifyFailed)
 	}
 }
 
 func TestNewReceiptRequiresPeakReceipts(t *testing.T) {
-	mc := buildLegacyBlobMassif0(t, 1, 3, 2)
-
+	f := newReceiptFixture(t, 2)
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	signer := commoncose.NewTestCoseSigner(t, *key)
 
-	proof, err := BuildConsistencyProof(&mc, 0, mc.RangeCount())
-	require.NoError(t, err)
-	accumulator, err := mmr.PeakHashes(&mc, mc.RangeCount()-1)
-	require.NoError(t, err)
-
 	// Sealed without peak receipts: minting must fail with a clear error.
-	signed, err := SignCheckpointReceipt(signer, proof, accumulator)
-	require.NoError(t, err)
-	store := newMemStore(mc.Data, signed)
+	store := newMemStore(f.mc.Data, f.seal(t, signer, false))
 
 	_, err = NewReceipt(context.Background(), store, newES256Verifier(t, &key.PublicKey), 3, 0)
 	require.ErrorContains(t, err, "no pre-signed peak receipts")
+}
+
+func TestLeafIDTimestampReadsTheLeafTable(t *testing.T) {
+	f := newReceiptFixture(t, 3)
+	for i, index := range f.leafIndex {
+		got, err := f.mc.LeafIDTimestamp(index)
+		require.NoError(t, err)
+		require.Equal(t, f.idstamps[i], got)
+	}
+	_, err := f.mc.LeafIDTimestamp(2) // the parent of leaves 0 and 1
+	require.ErrorIs(t, err, ErrNotleaf)
+	_, err = f.mc.LeafIDTimestamp(f.mc.RangeCount()) // the next leaf, not yet appended
+	require.ErrorIs(t, err, ErrLeafRange)
 }
 
 // Unmodelled unprotected labels (delegation material) round-trip through
@@ -163,7 +215,7 @@ func TestCheckpointReceiptUnprotectedExtrasRoundTrip(t *testing.T) {
 
 	data, err := SignCheckpointReceipt(
 		signer, proof, accumulator,
-		WithPeakReceipts([]byte("kid")),
+		WithPeakReceipts([]byte("kid"), NewTsLeafData(1)),
 		WithUnprotectedExtras(map[int64]cbor.RawMessage{SealDelegationProofLabel: delegation}))
 	require.NoError(t, err)
 

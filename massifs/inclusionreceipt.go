@@ -47,8 +47,10 @@ var (
 	// receipt_malformed.
 	ErrReceiptMalformed = errors.New("the inclusion receipt is malformed")
 	// ErrTsLeafDataUnsupported is returned when a proof's ts-leaf-data is
-	// absent or is not 0x01 followed by 8 bytes (ADR-0072 D1). The stable
-	// reason is ts_leaf_data_unsupported.
+	// absent or is not 0x01 followed by 8 bytes (ADR-0072 D1), and also when
+	// ts-leaf-data is present on a proof whose index is an interior node,
+	// since an entry is a leaf (spec section 4, layer C). The stable reason
+	// is ts_leaf_data_unsupported.
 	ErrTsLeafDataUnsupported = errors.New("ts-leaf-data is not 0x01 followed by an 8 byte idtimestamp")
 	// ErrPathTooLong is returned when an inclusion path is longer than the 62
 	// bound allows (ADR-0072 D10.4). The stable reason is path_too_long.

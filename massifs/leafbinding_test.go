@@ -299,3 +299,19 @@ func TestVersion2MassifsStayReadableButAreNotAppended(t *testing.T) {
 		require.Equal(t, uint32(0), v2.Start.MassifIndex)
 	})
 }
+
+// TestGetAppendContextRefusesNonFullVersion2Head: the version gate in
+// GetAppendContext itself, which a full head never reaches because rollover
+// refuses it first. A head with room must not yield an append context.
+func TestGetAppendContextRefusesNonFullVersion2Head(t *testing.T) {
+	ctx := context.Background()
+	mc, err := CreateFirstMassifContext(ctx, 1, 3)
+	require.NoError(t, err)
+	d := sha256.Sum256([]byte("one"))
+	_, err = mc.AddEntry(tsLeafData(1), 1, nil, nil, nil, d[:])
+	require.NoError(t, err)
+	store := ownedStore{newMemStore(asV2(t, mc), nil)}
+
+	_, err = GetAppendContext(ctx, store, 1, 3)
+	require.ErrorIs(t, err, ErrMassifVersionAppend)
+}

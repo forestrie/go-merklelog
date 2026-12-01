@@ -66,8 +66,8 @@ entries note the affected module.
   (section 4.3), which refuses an index whose position wraps
   (`ErrLeafIndexOverflow`) and an entry digest that is not 32 bytes
   (`ErrEntryDigestLength`). `IncludedRootChecked`, a checked single-path
-  `IncludedRoot` (`ErrIndexOutOfRange`, `ErrPathTooLong`,
-  `ErrPathElementLength`). `IncludedRoot` and the catenated-path walkers stay
+  `IncludedRoot` (`ErrPathTooLong`, which also refuses the index 2^64-1,
+  and `ErrPathElementLength`). `IncludedRoot` and the catenated-path walkers stay
   unbounded for consistency verification.
 - **mmr:** `ConsistentRootsForSizes`, the size-driven consistency fold of
   draft-bryce-cose-receipts-mmr-profile (a port of the univocity and Python

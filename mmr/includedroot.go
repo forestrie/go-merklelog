@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"hash"
-	"math"
 )
 
 // IncludedRoot calculates the accumulator peak for the provided
@@ -62,31 +61,30 @@ const (
 )
 
 var (
-	ErrIndexOutOfRange   = errors.New("mmr index is outside the range the tree can address")
 	ErrPathTooLong       = errors.New("index height plus path length exceeds 62")
 	ErrPathElementLength = errors.New("path element is not 32 bytes")
 )
 
 // IncludedRootChecked is IncludedRoot for a single inclusion path from an
-// untrusted source. It returns an error where IncludedRoot would wrap or hash
-// a malformed path:
-//   - ErrIndexOutOfRange if i is 2^64-1, whose position does not fit in 64
-//     bits. No later index or position on the walk can wrap: the 62 bound
-//     keeps every node on it inside the height-63 tree that spans every
-//     position below 2^64;
-//   - ErrPathTooLong if IndexHeight(i) + len(proof) exceeds 62;
-//   - ErrPathElementLength if a path element is not 32 bytes.
+// untrusted source. It returns an error where -01 requires a named refusal:
+//   - ErrPathTooLong if IndexHeight(i) + len(proof) exceeds 62 (the reason
+//     path_too_long). The index 2^64-1, whose position wraps, has no height
+//     within the bound and is refused the same way;
+//   - ErrPathElementLength if a path element is not 32 bytes (the reason
+//     receipt_malformed).
+//
+// Neither changes a verdict: a path refused here cannot reproduce a peak,
+// because every -01 node value commits its position. The errors name the
+// refusal, as the shared path_bounds and inclusion_receipts vectors require.
 //
 // IncludedRoot and the functions that walk catenated paths stay unbounded:
 // consistency verification uses them (protocol ADR-0072 D10.9).
 func IncludedRootChecked(hasher hash.Hash, i uint64, nodeHash []byte, proof [][]byte) ([]byte, error) {
 
-	if i == math.MaxUint64 {
-		return nil, fmt.Errorf("%w: index %d", ErrIndexOutOfRange, i)
-	}
-
+	// The index 2^64-1 has no height (its position wraps to 0); the other two
+	// comparisons are written so that they cannot wrap.
 	g := IndexHeight(i)
-	if g+uint64(len(proof)) > MaxIncludedPathHeight {
+	if i+1 == 0 || g > MaxIncludedPathHeight || uint64(len(proof)) > MaxIncludedPathHeight-g {
 		return nil, fmt.Errorf("%w: height %d, path %d", ErrPathTooLong, g, len(proof))
 	}
 	for k, sibling := range proof {

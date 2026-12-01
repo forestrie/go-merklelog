@@ -228,10 +228,10 @@ func TestIncludedRootCheckedBounds(t *testing.T) {
 	})
 
 	t.Run("top of the index range does not wrap", func(t *testing.T) {
-		// i+1 wraps to 0
+		// i+1 wraps to 0, so the index has no height within the bound
 		for _, p := range [][][]byte{nil, path(1)} {
 			_, err := IncludedRootChecked(sha256.New(), math.MaxUint64, node, p)
-			require.ErrorIs(t, err, ErrIndexOutOfRange)
+			require.ErrorIs(t, err, ErrPathTooLong)
 		}
 		// the position of the last index is a peak of height 63
 		_, err := IncludedRootChecked(sha256.New(), math.MaxUint64-1, node, nil)

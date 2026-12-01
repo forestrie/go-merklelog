@@ -153,20 +153,27 @@ func TestMassifContext_IndexLeaf_RefusesRowThatDoesNotRebuildLeaf(t *testing.T) 
 // appended leaf, or the table rebuilds none of its leaves (ADR-0072 D1).
 func TestMassifContext_InsertUrkleMonotone_RefusesRowAtWrongPosition(t *testing.T) {
 	d := sha256.Sum256([]byte("d"))
-	for name, appends := range map[string][]uint64{
-		"empty massif":         nil,
-		"two appends, one row": {5, 6},
+	for name, setup := range map[string]func(mc *MassifContext){
+		// The row rebuilds the leaf at its own ordinal 0, but the massif
+		// has moved on: the row lags behind the leaves.
+		"row lags behind the leaves": func(mc *MassifContext) {
+			_, err := mc.AddIndexedEntry(tsLeafData(5), d[:])
+			require.NoError(t, err)
+			_, err = mc.AddIndexedEntry(tsLeafData(6), d[:])
+			require.NoError(t, err)
+		},
+		// The row rebuilds the leaf at its own ordinal 0, but that leaf
+		// is no longer in the log.
+		"leaf no longer in the log": func(mc *MassifContext) {
+			_, err := mc.AddIndexedEntry(tsLeafData(5), d[:])
+			require.NoError(t, err)
+			mc.Data = mc.Data[:len(mc.Data)-ValueBytes]
+		},
 	} {
 		mc, err := CreateFirstMassifContext(context.Background(), 1, 3)
 		require.NoError(t, err)
-		key := uint64(5)
-		for _, ts := range appends {
-			_, err = mc.AddIndexedEntry(tsLeafData(ts), d[:])
-			require.NoError(t, err, name)
-			key = ts
-		}
-		// The row rebuilds the last leaf, but would land at ordinal 0.
-		_, err = mc.InsertUrkleMonotone(key, d[:])
+		setup(&mc)
+		_, err = mc.InsertUrkleMonotone(5, d[:])
 		require.ErrorIs(t, err, ErrLeafTableRowMismatch, name)
 	}
 }

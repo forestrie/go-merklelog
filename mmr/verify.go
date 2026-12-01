@@ -41,7 +41,7 @@ func VerifyInclusion(
 	// index. Otherwise a peak value with an empty path verifies at every index
 	// of its height, including indexes beyond mmrSize. This also rejects a
 	// depth whose bit is not set in LeafCount(mmrSize).
-	if includedPathEnd(iNode, len(proof)) != Peaks(mmrSize-1)[ipeak] {
+	if includedPathEnd(iNode, len(proof)) != Peaks(mmrSize - 1)[ipeak] {
 		return false, fmt.Errorf(
 			"%w: path does not end at the accumulator peak", ErrVerifyInclusionFailed)
 	}

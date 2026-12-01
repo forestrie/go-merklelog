@@ -22,8 +22,10 @@ import (
 // (D10.6).
 //
 // The verifier is used to verify the massif context against its checkpoint
-// before the proof is generated; the minted receipt is verified by relying
-// parties with VerifyInclusionReceipt and the log public key.
+// before the proof is generated. A leaf's receipt is verified by relying
+// parties with VerifyInclusionReceipt and the log public key. An interior
+// node's receipt has no exported verifier here: a verifier that checks an
+// entry requires a leaf index (spec section 4).
 func NewReceipt(
 	ctx context.Context,
 	reader ObjectReader,

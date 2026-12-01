@@ -358,8 +358,11 @@ func (n massifNodes) Append(value []byte) (uint64, error) {
 // tsLeafData must be 0x01 followed by the 8 byte idtimestamp, the only form a
 // Forestrie leaf takes (ADR-0072 D1); any other shape is refused with
 // ErrTsLeafDataUnsupported, so no leaf is written that a receipt cannot
-// reproduce. entryDigest must be 32 bytes. It refuses a massif below MassifCurrentVersion (ErrMassifVersionAppend): -01
-// leaves never join a -00 massif, and there is no migration (ADR-0072 D8).
+// reproduce. entryDigest must be 32 bytes.
+//
+// It refuses a massif of any version other than MassifCurrentVersion
+// (ErrMassifVersionAppend): -01 leaves never join a -00 massif, and there is
+// no migration (ADR-0072 D8).
 //
 // On error, the current data buffer should be discarded entirely (not written
 // back to storage).

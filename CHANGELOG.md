@@ -48,10 +48,10 @@ entries note the affected module.
 
 - **massifs:** `MassifCurrentVersion` is 3, marking -01 leaves. Version 3
   has the version 2 layout (`MassifVersionV2`), and every layout check
-  accepts both, so v2 massifs stay readable. Appending to a massif below
-  version 3 fails with `ErrMassifVersionAppend`, from `GetAppendContext`
-  and from `AddIndexedEntry`; there is no migration, a -01 log starts on
-  fresh storage.
+  accepts both, so v2 massifs stay readable. Appending to a massif of any
+  version other than 3 fails with `ErrMassifVersionAppend`, from
+  `GetAppendContext` and from `AddIndexedEntry`; there is no migration, a
+  -01 log starts on fresh storage.
 
 - **massifs:** the receipt encoder orders map keys bytewise (RFC 8949
   section 4.2.1, core deterministic), not length first, and the decoders'

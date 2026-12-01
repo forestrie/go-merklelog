@@ -147,3 +147,26 @@ func TestMassifContext_IndexLeaf_RefusesRowThatDoesNotRebuildLeaf(t *testing.T) 
 	require.NoError(t, err)
 	require.NoError(t, mc.IndexLeaf(5, d[:]))
 }
+
+// TestMassifContext_InsertUrkleMonotone_RefusesRowAtWrongPosition: the row is
+// written at the builder's next position, so that position must be the last
+// appended leaf, or the table rebuilds none of its leaves (ADR-0072 D1).
+func TestMassifContext_InsertUrkleMonotone_RefusesRowAtWrongPosition(t *testing.T) {
+	d := sha256.Sum256([]byte("d"))
+	for name, appends := range map[string][]uint64{
+		"empty massif":         nil,
+		"two appends, one row": {5, 6},
+	} {
+		mc, err := CreateFirstMassifContext(context.Background(), 1, 3)
+		require.NoError(t, err)
+		key := uint64(5)
+		for _, ts := range appends {
+			_, err = mc.AddIndexedEntry(tsLeafData(ts), d[:])
+			require.NoError(t, err, name)
+			key = ts
+		}
+		// The row rebuilds the last leaf, but would land at ordinal 0.
+		_, err = mc.InsertUrkleMonotone(key, d[:])
+		require.ErrorIs(t, err, ErrTsLeafDataUnsupported, name)
+	}
+}

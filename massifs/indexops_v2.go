@@ -269,16 +269,23 @@ func (mc *MassifContext) UpdateBloomFilters(valueBytes []byte, extraData ...[]by
 	return nil
 }
 
-// checkLastLeafRebuilds refuses a leaf table row that does not reproduce the
-// last leaf appended to the massif. The row (key, valueBytes) must rebuild
-// that leaf as mmr.LeafValue(i, 0x01||BE8(key), valueBytes), so an auditor can
-// recompute every leaf from the table (protocol ADR-0072 D1). AddIndexedEntry
-// pairs with IndexLeaf, and this is where the pair is held to one entry.
-func (mc *MassifContext) checkLastLeafRebuilds(key uint64, valueBytes []byte) error {
-	if mc.Start.Version != MassifCurrentVersion || mc.MassifLeafCount() == 0 {
+// checkRowRebuildsLeaf refuses a leaf table row that does not reproduce the
+// leaf it will be written beside. ord is the leaf table position the row will
+// take, and it must be the last leaf appended to the massif. The row (key,
+// valueBytes) must rebuild that leaf as
+// mmr.LeafValue(i, 0x01||BE8(key), valueBytes), so an auditor can recompute
+// every leaf from the table (protocol ADR-0072 D1). AddIndexedEntry pairs with
+// IndexLeaf, and this is where the pair is held to one entry.
+func (mc *MassifContext) checkRowRebuildsLeaf(ord uint32, key uint64, valueBytes []byte) error {
+	if mc.Start.Version != MassifCurrentVersion {
 		return nil
 	}
-	i := mmr.MMRIndex(mmr.LeafCount(mc.Start.FirstIndex) + mc.MassifLeafCount() - 1)
+	n := mc.MassifLeafCount()
+	if n == 0 || uint64(ord) != n-1 {
+		return fmt.Errorf("%w: leaf table row (idtimestamp %d) at position %d, massif has %d leaves",
+			ErrTsLeafDataUnsupported, key, ord, n)
+	}
+	i := urkle.LeafOrdinalToMMRIndex(mc.Start.FirstIndex, uint64(ord))
 	stored, err := mc.Get(i)
 	if err != nil {
 		return err
@@ -307,10 +314,6 @@ func (mc *MassifContext) InsertUrkleMonotone(key uint64, valueBytes []byte, extr
 	if len(valueBytes) != ValueBytes {
 		return 0, fmt.Errorf("valueBytes must be %d bytes", ValueBytes)
 	}
-	if err := mc.checkLastLeafRebuilds(key, valueBytes); err != nil {
-		return 0, err
-	}
-
 	leafTable, err := mc.UrkleLeafTableRegion()
 	if err != nil {
 		return 0, err
@@ -326,6 +329,10 @@ func (mc *MassifContext) InsertUrkleMonotone(key uint64, valueBytes []byte, extr
 
 	b, err := urkle.NewBuilderFromFrontier(sha256.New(), leafTable, nodeStore, frontier)
 	if err != nil {
+		return 0, err
+	}
+
+	if err := mc.checkRowRebuildsLeaf(b.Frontier().NextLeaf, key, valueBytes); err != nil {
 		return 0, err
 	}
 

@@ -13,6 +13,8 @@ entries note the affected module.
   above 62, or a path element that is not 32 bytes. It also finds the
   accumulator peak of an interior node from its height plus the path length
   (it assumed a leaf). The errors wrap `ErrVerifyInclusionFailed`.
+  `VerifyInclusionBagged` and `VerifyInclusionOld` are legacy, are not -01
+  receipt paths, and are exempt: they keep accepting an unbounded path.
 
 - **massifs:** `SignCheckpointReceipt` now signs the consistency proof's
   `tree-size-2` in the protected header under the private label

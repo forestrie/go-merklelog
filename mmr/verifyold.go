@@ -43,6 +43,9 @@ import "hash"
 //
 // Remembering that, confusingly, we always include the value for the 'right'
 // node first despite the fact that reading order makes this seem 'on the left'
+//
+// Legacy and exempt from the checks VerifyInclusion makes (62 bound, 32-byte
+// elements, index overflow): it is not a -01 receipt path. See verifybagged.go.
 func VerifyInclusionOld(
 	mmrSize uint64, hasher hash.Hash, nodeHash []byte, iNode uint64, proof [][]byte, root []byte,
 ) bool {

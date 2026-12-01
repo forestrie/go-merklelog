@@ -8,6 +8,11 @@ import (
 // Verification is by default against the MRR accumulator peaks (see verify.go). The "Bagged"
 // variants work with proofs against a "Bagged" singular mono root for an MMR.
 // We may remove these methods in future.
+//
+// The bagged and old single-path verifiers are legacy: they are not -01
+// receipt paths, so they are exempt from the 62 bound, the 32-byte element
+// check and the index overflow checks that VerifyInclusion makes (protocol
+// ADR-0072 D10.4). Do not use them on a path from an untrusted source.
 
 // VerifyInclusionBagged returns true if the provided proof demonstrates inclusion of
 // nodeHash at position iLeaf+1

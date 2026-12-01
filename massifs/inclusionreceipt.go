@@ -28,6 +28,11 @@ const (
 	// a receipt of inclusion carries its proofs (draft: inclusion-proof).
 	checkpointKeyInclusionProof int64 = -1
 
+	// checkpointLabelDelegationCertificate is the unprotected label of the
+	// delegation certificate (spec checkpoints-and-receipts section 1.4),
+	// which a minted receipt copies from its checkpoint.
+	checkpointLabelDelegationCertificate int64 = 1000
+
 	// tsLeafDataVersion and tsLeafDataLen fix Forestrie's ts-leaf-data:
 	// 0x01 followed by the idtimestamp, 8 bytes big-endian (ADR-0072 D1).
 	tsLeafDataVersion byte = 0x01
@@ -72,6 +77,11 @@ type InclusionReceipt struct {
 	ProtectedHeader []byte
 	Proof           MMRiverInclusionProof
 	Signature       []byte
+	// Extras are the unprotected header labels other than the
+	// verifiable-proofs label (396), as encoded values: the label-1000
+	// delegation certificate of a delegated sealer rides here. Encoding
+	// writes them beside 396, and refuses 396 itself.
+	Extras map[int64]cbor.RawMessage
 }
 
 // NewTsLeafData returns the ts-leaf-data of a leaf with the idtimestamp.
@@ -193,7 +203,7 @@ func decodeInclusionProof(bstr []byte) (MMRiverInclusionProof, error) {
 // EncodeInclusionReceipt encodes a receipt of inclusion: a tagged COSE_Sign1
 // with the one proof in the unprotected header and a nil, detached payload.
 // protectedHeader is the already encoded protected header, carried verbatim.
-// extraUnprotected labels are merged into the unprotected header.
+// r.Extras are merged into the unprotected header beside the proofs.
 func EncodeInclusionReceipt(r InclusionReceipt) ([]byte, error) {
 	proof, err := EncodeInclusionProof(r.Proof)
 	if err != nil {
@@ -208,7 +218,14 @@ func EncodeInclusionReceipt(r InclusionReceipt) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encode verifiable-proofs: %w", err)
 	}
-	unprotected := map[int64]cbor.RawMessage{checkpointLabelVDP: verifiableProofs}
+	unprotected := map[int64]cbor.RawMessage{}
+	for label, value := range r.Extras {
+		if label == checkpointLabelVDP {
+			return nil, fmt.Errorf("extra unprotected label %d is the verifiable-proofs label", label)
+		}
+		unprotected[label] = value
+	}
+	unprotected[checkpointLabelVDP] = verifiableProofs
 	sign1 := []any{r.ProtectedHeader, unprotected, nil, r.Signature}
 	out, err := canonicalReceiptCBOR.Marshal(cbor.Tag{Number: 18, Content: sign1})
 	if err != nil {
@@ -298,6 +315,15 @@ func decodeInclusionReceipt(data []byte) (InclusionReceipt, error) {
 	vpRaw, ok := vp[checkpointLabelVDP]
 	if !ok {
 		return zero, fmt.Errorf("no verifiable-proofs (label %d)", checkpointLabelVDP)
+	}
+	for label, value := range vp {
+		if label == checkpointLabelVDP {
+			continue
+		}
+		if r.Extras == nil {
+			r.Extras = map[int64]cbor.RawMessage{}
+		}
+		r.Extras[label] = value
 	}
 	if m, _ := cborMajorType(vpRaw); m != 5 {
 		return zero, errors.New("verifiable-proofs is not a map")

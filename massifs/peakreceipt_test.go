@@ -48,13 +48,15 @@ func newReceiptFixture(t *testing.T, nLeaves int) *receiptFixture {
 }
 
 // seal signs the fixture's whole range, with peak receipts when asked.
-func (f *receiptFixture) seal(t *testing.T, signer cose.Signer, peakReceipts bool) []byte {
+func (f *receiptFixture) seal(
+	t *testing.T, signer cose.Signer, peakReceipts bool, extra ...CheckpointSignOption,
+) []byte {
 	t.Helper()
 	proof, err := BuildConsistencyProof(&f.mc, 0, f.mc.RangeCount())
 	require.NoError(t, err)
 	accumulator, err := mmr.PeakHashes(&f.mc, f.mc.RangeCount()-1)
 	require.NoError(t, err)
-	var opts []CheckpointSignOption
+	opts := extra
 	if peakReceipts {
 		var ts []byte
 		if mmr.IndexHeight(mmr.Peaks(f.mc.RangeCount() - 1)[len(accumulator)-1]) == 0 {
@@ -168,6 +170,38 @@ func TestNewReceiptMintsVerifiableInclusionReceipts(t *testing.T) {
 		_, err = VerifyInclusionReceipt(receiptBytes, verifier, f.digests[(ordinal+1)%3])
 		require.ErrorIs(t, err, ErrSealVerifyFailed)
 	}
+}
+
+// The checkpoint's label-1000 delegation certificate is the only route from
+// the root to a delegated sealing key, so a minted receipt carries a copy
+// (spec sections 2 and 4), and decoding exposes it.
+func TestNewReceiptCopiesTheDelegationCertificate(t *testing.T) {
+	f := newReceiptFixture(t, 3)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	signer := commoncose.NewTestCoseSigner(t, *key)
+	verifier := newES256Verifier(t, &key.PublicKey)
+
+	cert, err := cbor.Marshal([]byte("delegation certificate"))
+	require.NoError(t, err)
+	extras := WithUnprotectedExtras(map[int64]cbor.RawMessage{1000: cert})
+	store := newMemStore(f.mc.Data, f.seal(t, signer, true, extras))
+
+	for _, mmrIndex := range f.leafIndex {
+		receiptBytes, err := NewReceipt(context.Background(), store, verifier, 3, mmrIndex)
+		require.NoError(t, err)
+		receipt, err := DecodeInclusionReceipt(receiptBytes)
+		require.NoError(t, err)
+		require.Equal(t, map[int64]cbor.RawMessage{1000: cert}, receipt.Extras)
+	}
+
+	// Without a certificate on the checkpoint, none is minted.
+	store = newMemStore(f.mc.Data, f.seal(t, signer, true))
+	receiptBytes, err := NewReceipt(context.Background(), store, verifier, 3, 0)
+	require.NoError(t, err)
+	receipt, err := DecodeInclusionReceipt(receiptBytes)
+	require.NoError(t, err)
+	require.Empty(t, receipt.Extras)
 }
 
 func TestNewReceiptRequiresPeakReceipts(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/forestrie/go-merklelog/mmr"
+	"github.com/fxamacker/cbor/v2"
 	"github.com/veraison/go-cose"
 )
 
@@ -96,6 +97,11 @@ func NewReceipt(
 		ProtectedHeader: peakReceipt.ProtectedHeader,
 		Proof:           MMRiverInclusionProof{Index: mmrIndex, InclusionPath: proof},
 		Signature:       peakReceipt.Signature,
+	}
+	// Under a delegated sealer the label-1000 certificate is the only route
+	// from the root to the sealing key (spec sections 2 and 4): copy it.
+	if cert, ok := check.Receipt.Extras[checkpointLabelDelegationCertificate]; ok {
+		minted.Extras = map[int64]cbor.RawMessage{checkpointLabelDelegationCertificate: cert}
 	}
 	if mmr.IndexHeight(mmrIndex) == 0 {
 		idtimestamp, err := verified.MassifContext.LeafIDTimestamp(mmrIndex)

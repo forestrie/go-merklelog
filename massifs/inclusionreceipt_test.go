@@ -146,6 +146,26 @@ func TestInclusionReceiptRefusesWrongLengthPathElements(t *testing.T) {
 	require.Equal(t, 3, seen)
 }
 
+// ADR-0045 section 5 negative control: a receipt that verifies under the
+// sealer's key is refused under any other key, as a signature failure and not
+// as a malleable one.
+func TestMMRProfile01AcceptRowsFailUnderAnotherTrustKey(t *testing.T) {
+	f := mp01Load(t)
+	_, other := newES256Signer(t)
+	seen := 0
+	for _, row := range f.InclusionReceipts {
+		if row.Expect.Result != "accept" {
+			continue
+		}
+		seen++
+		_, err := VerifyInclusionReceipt(
+			kat39Bytes(t, row.ReceiptHex), other, kat39Bytes(t, row.Entry.EntryDigestHex))
+		require.ErrorIs(t, err, ErrSealVerifyFailed, row.Name)
+		require.NotErrorIs(t, err, ErrSignatureMalleable, row.Name)
+	}
+	require.NotZero(t, seen)
+}
+
 // The vectors' peak receipts verify as they are: an empty path, the peak as
 // the node value, the signature over the peak; and the checkpoint carries
 // them at -65931 in accumulator order.
@@ -335,7 +355,15 @@ func TestDecodeInclusionReceiptRefusesNonDeterministicEnvelope(t *testing.T) {
 		nil, []byte{1, 2, 3, 4}}})
 	require.NoError(t, err)
 
+	noHeader396, err := canonicalReceiptCBOR.Marshal(cbor.Tag{Number: 18, Content: []any{
+		[]byte{0xa1, 0x01, 0x26},
+		map[int64]cbor.RawMessage{},
+		nil, []byte{1, 2, 3, 4}}})
+	require.NoError(t, err)
+
 	for name, enc := range map[string][]byte{
+		"a missing header 396":            noHeader396,
+		"a truncated receipt":             valid[:len(valid)-1],
 		"a non-shortest extra value":      nonShortestExtra,
 		"an extra verifiable-proofs key":  extraKeyReceipt,
 		"a non-shortest tag head":         splice(0, 1, 0xd8, 0x12),

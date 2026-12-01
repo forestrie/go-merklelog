@@ -4,7 +4,7 @@ go 1.24
 
 require (
 	github.com/forestrie/go-merklelog/bloom v0.0.0-00010101000000-000000000000
-	github.com/forestrie/go-merklelog/mmr v0.0.2
+	github.com/forestrie/go-merklelog/mmr v0.6.0
 	github.com/forestrie/go-merklelog/urkle v0.0.0-00010101000000-000000000000
 )
 

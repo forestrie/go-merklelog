@@ -74,8 +74,46 @@ entries note the affected module.
   the length the two sizes imply. Failures wrap the new sentinels
   `ErrIncompleteTreeSize`, `ErrConsistencyPathLength`,
   `ErrConsistencyPeakCount` and `ErrConsistencyRootMismatch`.
+- **massifs:** receipts of inclusion are draft -01's (protocol ADR-0072 D9,
+  D10), and the verifier takes the entry-digest, not the leaf.
+  - `MMRiverInclusionProof` is `{Index, InclusionPath, TsLeafData}` and
+    encodes as `bstr .cbor [index, path, ? ts-leaf-data]`
+    (`EncodeInclusionProof`, `DecodeInclusionProof`); the `{1, 2}` map form,
+    `MMRiverVerifiableProofs`, `MMRiverVerifiableProofsHeader` and
+    `MMRiverConsistencyProof` are removed. `EncodeInclusionReceipt` and
+    `DecodeInclusionReceipt` carry one proof and a nil, detached payload;
+    anything else is `ErrReceiptMalformed`.
+  - `VerifyInclusionReceipt(receipt, verifier, entryDigest)` replaces
+    `VerifySignedInclusionReceipt` and `VerifySignedInclusionReceipts`. It
+    rebuilds the leaf with `mmr.LeafValue` from the entry-digest and the
+    proof's index and ts-leaf-data, walks the one path with
+    `mmr.IncludedRootChecked`, and checks the signature over the peak. It
+    returns `ErrPathTooLong`, `ErrReceiptMalformed` (a path element that is
+    not 32 bytes too), `ErrTsLeafDataUnsupported`, `ErrVDSUnsupported`,
+    `ErrProtectedHeaderInvalid`, or `ErrSealVerifyFailed`
+    (`ErrSignatureMalleable` for a high-s signature).
+  - `NewReceipt` returns the encoded receipt (`[]byte`), not a
+    `*cose.CoseSign1Message`, and fills a leaf's ts-leaf-data from the
+    massif's leaf table (`MassifContext.LeafIDTimestamp`).
+  - `SignPeakReceipts` is unexported: peak receipts are signed only with the
+    receipt of consistency that signs their accumulator, each peak's node
+    index derived from the sealed size. `WithPeakReceipts(kid,
+    heightZeroTsLeafData)` takes the one leaf peak's ts-leaf-data
+    (`NewTsLeafData`), required when the sealed size has a height-0 peak.
+    Each peak receipt is a complete -01 receipt of inclusion.
+- **massifs:** one walker reads every receipt's protected header (ADR-0072
+  D6, D7), for inclusion and consistency receipts. It replaces the
+  allowlist of value types: unread labels of any type are skipped with deep
+  checks and a nesting limit of 16, labels are integers or text strings,
+  `crit` is honoured, and `vds` is required and compared
+  (`ErrVDSUnsupported`, `ErrVDSMismatch`; from the empty tree the header's
+  value must be a supported one). `ProtectedHeaderAlgorithm` and
+  `ProtectedHeaderTreeSize` walk the header the same way.
 
 ### Added
+
+- **massifs:** `NewTsLeafData`, `IDTimestampFromTsLeafData` and
+  `MassifContext.LeafIDTimestamp`.
 
 - **mmr:** `LeafValue(i, tsLeafData, entryDigest)`, the draft -01 leaf value
   (section 4.3), which refuses an index whose position wraps

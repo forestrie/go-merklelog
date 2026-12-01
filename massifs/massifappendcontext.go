@@ -26,8 +26,8 @@ func GetAppendContext(
 	}
 	if mc.Start.Version != MassifCurrentVersion {
 		return MassifContext{}, fmt.Errorf(
-			"unsupported massif version %d (need %d)",
-			mc.Start.Version, MassifCurrentVersion,
+			"%w: massif version %d, need %d",
+			ErrMassifVersionAppend, mc.Start.Version, MassifCurrentVersion,
 		)
 	}
 	if err = InitAppendContext(ctx, reader, &mc); err != nil {

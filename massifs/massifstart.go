@@ -80,7 +80,8 @@ const (
 	MassifStartKeyFirstIndexFirstByte = MassifStartKeyMassifEnd
 
 	Epoch2038            = uint32(1)
-	MassifCurrentVersion = uint16(2)
+	MassifVersionV2      = uint16(2)
+	MassifCurrentVersion = uint16(3)
 	// Version 0 was/is produced by the datatrails implementation, currently operated by OnID
 	// Version 1 introduced:
 	// - a fixed 64 entries are always reserved for the peak stack, regardless of how many are
@@ -90,6 +91,10 @@ const (
 	//
 	// Version 2 introduces:
 	// - a new, bounded index region layout (Bloom + Urkle), as described in the ARCs under arbor/docs/.
+	//
+	// Version 3 has the version 2 layout and marks -01 storage: every leaf is
+	// mmr.LeafValue at the index it lands at (protocol ADR-0072 D8). Version 2
+	// massifs stay readable but are never appended to.
 )
 
 var (

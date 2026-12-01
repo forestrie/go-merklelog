@@ -287,3 +287,46 @@ func TestVerifyInclusionRefusesOverlongPath(t *testing.T) {
 	require.False(t, ok)
 	require.ErrorIs(t, err, ErrPathTooLong)
 }
+
+type countingStore struct {
+	s indexStoreGetter
+	n int
+}
+
+func (c *countingStore) Get(i uint64) ([]byte, error) {
+	c.n++
+	return c.s.Get(i)
+}
+
+func TestVerifyInclusionReadsOnePeak(t *testing.T) {
+	var k kat01
+	loadJSON(t, "mmr-profile-01-known-answers.json", &k)
+	store := &countingStore{s: sliceStore(unhexAll(t, k.MMR39.Nodes))}
+	for _, row := range k.Inclusion {
+		store.n = 0
+		ok, err := VerifyInclusion(store, sha256.New(), row.Size, unhex(t, row.Node), row.Index, unhexAll(t, row.Path))
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, 1, store.n, "index %d, size %d", row.Index, row.Size)
+	}
+}
+
+func TestVerifyInclusionRefusesAbsentPeak(t *testing.T) {
+	var k kat01
+	loadJSON(t, "mmr-profile-01-known-answers.json", &k)
+	nodes := unhexAll(t, k.MMR39.Nodes)
+	store := sliceStore(nodes)
+
+	// MMR(7) has one peak, of height 2: leaf 0 with a path of one reaches
+	// height 1, where it has no peak.
+	ok, err := VerifyInclusion(store, sha256.New(), 7, nodes[0], 0, [][]byte{nodes[1]})
+	require.False(t, ok)
+	require.ErrorIs(t, err, ErrVerifyInclusionFailed)
+
+	// Neither 5 nor 6 is a complete MMR size.
+	for _, size := range []uint64{5, 6} {
+		ok, err = VerifyInclusion(store, sha256.New(), size, nodes[3], 3, [][]byte{nodes[4]})
+		require.False(t, ok, "size %d", size)
+		require.ErrorIs(t, err, ErrVerifyInclusionFailed, "size %d", size)
+	}
+}

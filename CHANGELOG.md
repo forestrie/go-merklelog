@@ -12,7 +12,9 @@ entries note the affected module.
   store: an index whose position wraps, an index height plus path length
   above 62, or a path element that is not 32 bytes. It also finds the
   accumulator peak of an interior node from its height plus the path length
-  (it assumed a leaf). The errors wrap `ErrVerifyInclusionFailed`.
+  (it assumed a leaf), and reads only that peak from the store rather than
+  every peak. A size that is not complete, or has no peak at that height,
+  is refused. The errors wrap `ErrVerifyInclusionFailed`.
 
 - **mmr:** the bagged-root family is removed. Neither draft -00 nor -01
   verifies against a single bagged root; both use the accumulator of peaks.

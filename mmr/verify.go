@@ -21,29 +21,28 @@ func VerifyInclusion(
 		return false, fmt.Errorf("%w: %w", ErrVerifyInclusionFailed, err)
 	}
 
-	peaks, err := PeakHashes(store, mmrSize-1)
+	// The path ends at height d, the node's own height plus the path length,
+	// which IncludedRootChecked has bounded at 62. The only peak it can reach
+	// is the peak of height d, present when mmrSize is complete and bit d of
+	// its leaf count is set. That peak is the last node of the MMR holding the
+	// leaves up to and including its tree, so it alone is read from the store.
+	d := IndexHeight(iNode) + uint64(len(proof))
+	leafCount := LeafCount(mmrSize)
+	if MMRSizeForLeafCount(leafCount) != mmrSize || leafCount&(uint64(1)<<d) == 0 {
+		return false, fmt.Errorf(
+			"%w: mmr size %d has no peak of height %d", ErrVerifyInclusionFailed, mmrSize, d)
+	}
+	peak, err := store.Get(MMRSizeForLeafCount(leafCount&^(uint64(1)<<d-1)) - 1)
 	if err != nil {
 		return false, err
-	}
-
-	// Get the index of the peak commiting the proven element. The depth below
-	// the peak is the node's own height plus the path length, so interior
-	// nodes (and peaks) find their peak too. IncludedRootChecked has bounded
-	// the sum.
-	ipeak := PeakIndex(LeafCount(mmrSize), int(IndexHeight(iNode))+len(proof))
-
-	if ipeak >= len(peaks) {
-		return false, fmt.Errorf(
-			"%w: accumulator index for proof out of range for the provided mmr size", ErrVerifyInclusionFailed)
 	}
 
 	// The walk's end index needs no separate check. Every -01 node value
 	// commits its position (ADR-0072 D1): with a path, the last hash commits
 	// the position the walk ends at, so matching the peak's value pins it;
 	// with an empty path, the caller's value is bound to iNode (LeafValue
-	// for a leaf). A depth whose bit is not set in LeafCount(mmrSize) selects
-	// a peak at another position, so the comparison below fails.
-	if !bytes.Equal(root, peaks[ipeak]) {
+	// for a leaf).
+	if !bytes.Equal(root, peak) {
 		return false, fmt.Errorf(
 			"%w: proven root not present in the accumulator", ErrVerifyInclusionFailed)
 	}

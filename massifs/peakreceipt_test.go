@@ -32,7 +32,15 @@ func newReceiptFixture(t *testing.T, nLeaves int) *receiptFixture {
 	mc, err := CreateFirstMassifContext(context.Background(), 1, 3)
 	require.NoError(t, err)
 	f := &receiptFixture{mc: mc}
-	for i := range nLeaves {
+	f.addLeaves(t, nLeaves)
+	return f
+}
+
+// addLeaves appends n more leaves to the fixture's current massif.
+func (f *receiptFixture) addLeaves(t *testing.T, n int) {
+	t.Helper()
+	for range n {
+		i := len(f.digests)
 		digest := sha256.Sum256([]byte(fmt.Sprintf("entry %d", i)))
 		idtimestamp := uint64(0x019ad40000000000) + uint64(i)
 		index := f.mc.RangeCount()
@@ -44,7 +52,6 @@ func newReceiptFixture(t *testing.T, nLeaves int) *receiptFixture {
 		f.idstamps = append(f.idstamps, idtimestamp)
 		f.leafIndex = append(f.leafIndex, index)
 	}
-	return f
 }
 
 // seal signs the fixture's whole range, with peak receipts when asked.
@@ -202,6 +209,40 @@ func TestNewReceiptCopiesTheDelegationCertificate(t *testing.T) {
 	receipt, err := DecodeInclusionReceipt(receiptBytes)
 	require.NoError(t, err)
 	require.Empty(t, receipt.Extras)
+}
+
+// Past the first massif the massif-relative leaf ordinal and the global leaf
+// ordinal differ: the leaf table is indexed by the former. Leaves of the
+// second massif read their own idtimestamps and mint verifying receipts.
+func TestLeafIDTimestampAndNewReceiptInALaterMassif(t *testing.T) {
+	f := newReceiptFixture(t, 4) // fills the first massif (height 3)
+	require.NoError(t, f.mc.StartNextMassif())
+	require.NoError(t, f.mc.CreatePeakStackMap())
+	require.NotZero(t, f.mc.Start.FirstIndex)
+	first := len(f.leafIndex)
+	f.addLeaves(t, 2)
+
+	for i := first; i < len(f.leafIndex); i++ {
+		got, err := f.mc.LeafIDTimestamp(f.leafIndex[i])
+		require.NoError(t, err)
+		require.Equal(t, f.idstamps[i], got)
+	}
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	signer := commoncose.NewTestCoseSigner(t, *key)
+	verifier := newES256Verifier(t, &key.PublicKey)
+	store := newMemStore(nil, nil)
+	store.massifs[uint32(f.mc.Start.MassifIndex)] = f.mc.Data
+	store.checkpoint[uint32(f.mc.Start.MassifIndex)] = f.seal(t, signer, true)
+
+	for i := first; i < len(f.leafIndex); i++ {
+		receiptBytes, err := NewReceipt(context.Background(), store, verifier, 3, f.leafIndex[i])
+		require.NoError(t, err)
+		verified, err := VerifyInclusionReceipt(receiptBytes, verifier, f.digests[i])
+		require.NoError(t, err)
+		require.Equal(t, f.idstamps[i], verified.IDTimestamp)
+	}
 }
 
 func TestNewReceiptRequiresPeakReceipts(t *testing.T) {

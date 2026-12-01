@@ -317,9 +317,17 @@ func (mc *MassifContext) peakStackIndex(i uint64) (int, error) {
 	return next, nil
 }
 
-// Append adds the leaf value to the log and returns the MMR index of the _next_ node
-// This method satisfies the Append method of the MMR NodeAdder interface
-func (mc *MassifContext) Append(value []byte) (uint64, error) {
+// massifNodes adapts a MassifContext to mmr.NodeAppender. It is unexported so
+// that the only way to add a leaf to a massif is AddIndexedEntry, which gates
+// the version and binds the leaf to its index.
+type massifNodes struct{ mc *MassifContext }
+
+func (n massifNodes) Get(i uint64) ([]byte, error) { return n.mc.Get(i) }
+
+// Append adds the node value to the log and returns the MMR index of the _next_ node
+// This method satisfies the Append method of the MMR NodeAppender interface
+func (n massifNodes) Append(value []byte) (uint64, error) {
+	mc := n.mc
 	if len(value) != ValueBytes {
 		return 0, ErrLogValueBadSize
 	}
@@ -396,7 +404,7 @@ func (mc *MassifContext) AddIndexedEntry(tsLeafData, entryDigest []byte) (uint64
 	}
 
 	// Returns the new MMR size if the new leaf is added successfully
-	return mmr.AddHashedLeaf(mc, sha256.New(), leaf)
+	return mmr.AddHashedLeaf(massifNodes{mc}, sha256.New(), leaf)
 }
 
 // AddEntry appends a log entry and its v2 index data (Urkle + Bloom) to the

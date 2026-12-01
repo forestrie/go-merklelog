@@ -37,7 +37,11 @@ entries note the affected module.
   appID, value, extraBytes...)` is renamed and becomes
   `AddEntry(tsLeafData, idTimestamp, extraBytes0, logID, appID,
   entryDigest, extraBytes...)`. The Urkle leaf table still keeps each
-  leaf's idtimestamp and entry-digest.
+  leaf's idtimestamp and entry-digest. `(*MassifContext).Append` is
+  removed, so `mmr.AddHashedLeaf` can no longer add a precomputed leaf to a
+  massif. `AddIndexedEntry` and `AddEntry` refuse ts-leaf-data that is not
+  `0x01` followed by the 8 byte idtimestamp (`ErrTsLeafDataUnsupported`),
+  and `AddEntry` refuses ts-leaf-data that disagrees with its idTimestamp.
 
 - **massifs:** `MassifCurrentVersion` is 3, marking -01 leaves. Version 3
   has the version 2 layout (`MassifVersionV2`), and every layout check

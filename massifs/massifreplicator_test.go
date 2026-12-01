@@ -99,7 +99,7 @@ func TestReplicateVerifiedUpdatesExtendsSinkReplica(t *testing.T) {
 	// The source log grows and is re-sealed; a second replication must carry
 	// the extension into the sink.
 	leafHash := sha256.Sum256([]byte("extension-leaf"))
-	_, err := mmr.AddHashedLeaf(mc, sha256.New(), leafHash[:])
+	_, err := mmr.AddHashedLeaf(massifNodes{mc}, sha256.New(), leafHash[:])
 	require.NoError(t, err)
 	source.massifs[0] = mc.Data
 	source.checkpoint[0] = signCheckpointV3WithSigner(t, mc, signer, sealedSize)

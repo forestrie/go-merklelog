@@ -397,7 +397,9 @@ func (mc *MassifContext) AddIndexedEntry(tsLeafData, entryDigest []byte) (uint64
 // written back to storage).
 //
 // The MMR leaf is built from tsLeafData and entryDigest at the index it lands
-// at; see AddIndexedEntry.
+// at; see AddIndexedEntry. tsLeafData must be 0x01 || BE8(idTimestamp), so
+// that the leaf can be rebuilt from the leaf table; anything else is refused
+// with ErrTsLeafDataUnsupported.
 //
 //   - `idTimestamp` is the Urkle key (strictly increasing). The Urkle leaf
 //     table keeps it and the entry-digest for every leaf.
@@ -421,6 +423,10 @@ func (mc *MassifContext) AddEntry(
 ) (uint64, error) {
 	if len(entryDigest) != ValueBytes {
 		return 0, ErrLogValueBadSize
+	}
+
+	if len(tsLeafData) != 9 || binary.BigEndian.Uint64(tsLeafData[1:]) != idTimestamp {
+		return 0, fmt.Errorf("%w: does not match idtimestamp %d", ErrTsLeafDataUnsupported, idTimestamp)
 	}
 
 	if err := mc.requireV2Index(); err != nil {

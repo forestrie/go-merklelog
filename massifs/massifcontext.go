@@ -96,7 +96,7 @@ func (mc *MassifContext) CopyPeakStack() map[uint64]int {
 
 // CreatePeakStackMap generates a mapping of the peaks carried over from previous
 // mmrs. This makes how the Get method accesses the peak stack be compatible
-// with how GetRoot accesses the store. The default configuration works only for
+// with how peak reads (mmr.PeakHashes) access the store. The default configuration works only for
 // how leaf addition accesses the stack.
 func (mc *MassifContext) CreatePeakStackMap() error {
 	mc.PeakStackMap = PeakStackMap(mc.Start.MassifHeight, mc.Start.FirstIndex)

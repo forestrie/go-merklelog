@@ -8,6 +8,24 @@ entries note the affected module.
 
 ### Breaking
 
+- **mmr:** `VerifyInclusion` now refuses a malformed path before reading the
+  store: an index whose position wraps, an index height plus path length
+  above 62, or a path element that is not 32 bytes. It also finds the
+  accumulator peak of an interior node from its height plus the path length
+  (it assumed a leaf), and reads only that peak from the store rather than
+  every peak. A size that is not complete, or has no peak at that height,
+  is refused. The errors wrap `ErrVerifyInclusionFailed`.
+
+- **mmr:** the bagged-root family is removed. Neither draft -00 nor -01
+  verifies against a single bagged root; both use the accumulator of peaks.
+  Gone: `VerifyInclusionBagged`, `VerifyFirstInclusionPathBagged`,
+  `VerifyInclusionOld`, `VerifyConsistencyBagged`, `CheckConsistencyBagged`,
+  `IndexConsistencyProofBagged`, `InclusionProofBagged`, `GetRoot`,
+  `BagPeaksRHS`, `PeakBagRHS`, `HashPeaksRHS`, `PeaksLHS`,
+  `InclusionProofLocal`, `InclusionProofLocalOld`, `PeaksOld`, and the
+  `PathBagged` field of `ConsistencyProof`. Use `VerifyInclusion` or
+  `VerifyInclusionPath` against `PeakHashes`, and `IndexConsistencyProof`.
+
 - **massifs:** `SignCheckpointReceipt` now signs the consistency proof's
   `tree-size-2` in the protected header under the private label
   `CheckpointLabelTreeSize2` (-65933) (ADR-0066). `tree-size-1`
@@ -54,6 +72,13 @@ entries note the affected module.
 
 ### Added
 
+- **mmr:** `LeafValue(i, tsLeafData, entryDigest)`, the draft -01 leaf value
+  (section 4.3), which refuses an index whose position wraps
+  (`ErrLeafIndexOverflow`) and an entry digest that is not 32 bytes
+  (`ErrEntryDigestLength`). `IncludedRootChecked`, a checked single-path
+  `IncludedRoot` (`ErrPathTooLong`, which also refuses the index 2^64-1,
+  and `ErrPathElementLength`). `IncludedRoot` and the catenated-path walkers stay
+  unbounded for consistency verification.
 - **mmr:** `ConsistentRootsForSizes`, the size-driven consistency fold of
   draft-bryce-cose-receipts-mmr-profile (a port of the univocity and Python
   references, pinned to the same KAT-39 vectors), and `MMRSizeForLeafCount`.

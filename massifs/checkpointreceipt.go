@@ -93,6 +93,9 @@ const coseSign1Tag byte = 0xd2
 // consistency-proof from the consistency-proofs array (major type 4).
 const cborMajorByteString byte = 2
 
+// cborMajorTag is CBOR major type 6, a tagged item.
+const cborMajorTag byte = 6
+
 // cborMajorArray is CBOR major type 4, the consistency-proofs array form.
 const cborMajorArray byte = 4
 

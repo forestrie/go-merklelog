@@ -234,6 +234,11 @@ func DecodeInclusionReceipt(data []byte) (InclusionReceipt, error) {
 
 func decodeInclusionReceipt(data []byte) (InclusionReceipt, error) {
 	var zero InclusionReceipt
+	if m, _ := cborMajorType(data); m == cborMajorTag && data[0] != coseSign1Tag {
+		// Only tag 18 in its shortest form; fxamacker would strip any other
+		// tag it does not know on the untagged path below.
+		return zero, errors.New("the tag is not exactly COSE_Sign1 (18)")
+	}
 	if len(data) > 0 && data[0] == coseSign1Tag {
 		var tag cbor.RawTag
 		if err := receiptDecMode.Unmarshal(data, &tag); err != nil {
@@ -248,12 +253,24 @@ func decodeInclusionReceipt(data []byte) (InclusionReceipt, error) {
 	if len(arr) != 4 {
 		return zero, fmt.Errorf("COSE Sign1 must have 4 elements, got %d", len(arr))
 	}
+	// The array head and the byte-string heads have no decode option for
+	// shortest form: re-encode and compare, as the maps are.
+	if canonical, err := canonicalReceiptCBOR.Marshal(arr); err != nil {
+		return zero, err
+	} else if !bytes.Equal(canonical, data) {
+		return zero, errors.New("the COSE Sign1 array is not canonically encoded")
+	}
 	var r InclusionReceipt
 	if m, _ := cborMajorType(arr[0]); m != cborMajorByteString {
 		return zero, errors.New("the protected header is not a byte string")
 	}
 	if err := receiptDecMode.Unmarshal(arr[0], &r.ProtectedHeader); err != nil {
 		return zero, err
+	}
+	if canonical, err := canonicalReceiptCBOR.Marshal(r.ProtectedHeader); err != nil {
+		return zero, err
+	} else if !bytes.Equal(canonical, arr[0]) {
+		return zero, errors.New("the protected header is not canonically encoded")
 	}
 	if !bytes.Equal(arr[2], []byte{0xf6}) {
 		return zero, errors.New("the payload is not nil: it is always detached")
@@ -263,6 +280,11 @@ func decodeInclusionReceipt(data []byte) (InclusionReceipt, error) {
 	}
 	if err := receiptDecMode.Unmarshal(arr[3], &r.Signature); err != nil {
 		return zero, err
+	}
+	if canonical, err := canonicalReceiptCBOR.Marshal(r.Signature); err != nil {
+		return zero, err
+	} else if !bytes.Equal(canonical, arr[3]) {
+		return zero, errors.New("the signature is not canonically encoded")
 	}
 
 	if m, _ := cborMajorType(arr[1]); m != 5 {

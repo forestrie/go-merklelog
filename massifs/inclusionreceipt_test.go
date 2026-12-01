@@ -271,6 +271,43 @@ func TestInclusionProofEncoding(t *testing.T) {
 	})
 }
 
+// The outer envelope is held to the same deterministic form as the maps and
+// the proof (ADR-0072 D6.1): a tag other than exactly 18 in its shortest form,
+// and non-shortest heads on the array and the byte strings, are refused.
+func TestDecodeInclusionReceiptRefusesNonDeterministicEnvelope(t *testing.T) {
+	valid, err := EncodeInclusionReceipt(InclusionReceipt{
+		ProtectedHeader: []byte{0xa1, 0x01, 0x26},
+		Proof:           MMRiverInclusionProof{Index: 0, TsLeafData: NewTsLeafData(1)},
+		Signature:       []byte{1, 2, 3, 4},
+	})
+	require.NoError(t, err)
+	_, err = DecodeInclusionReceipt(valid)
+	require.NoError(t, err)
+
+	// valid is d2 84 43 <3 bytes> <map> f6 44 <4 bytes>
+	require.Equal(t, byte(0xd2), valid[0])
+	require.Equal(t, byte(0x84), valid[1])
+	require.Equal(t, byte(0x43), valid[2])
+	sigHead := len(valid) - 5
+	require.Equal(t, byte(0x44), valid[sigHead])
+
+	splice := func(at int, replace int, with ...byte) []byte {
+		out := append([]byte{}, valid[:at]...)
+		out = append(out, with...)
+		return append(out, valid[at+replace:]...)
+	}
+	for name, enc := range map[string][]byte{
+		"a non-shortest tag head":         splice(0, 1, 0xd8, 0x12),
+		"a tag other than 18":             splice(0, 1, 0xd3),
+		"a non-shortest outer array head": splice(1, 1, 0x98, 0x04),
+		"a non-shortest protected head":   splice(2, 1, 0x58, 0x03),
+		"a non-shortest signature head":   splice(sigHead, 1, 0x58, 0x04),
+	} {
+		_, err := DecodeInclusionReceipt(enc)
+		require.ErrorIs(t, err, ErrReceiptMalformed, name)
+	}
+}
+
 func TestVerifyInclusionReceiptRequiresAVerifier(t *testing.T) {
 	_, err := VerifyInclusionReceipt(nil, nil, make([]byte, 32))
 	require.ErrorIs(t, err, ErrVerifierRequired)

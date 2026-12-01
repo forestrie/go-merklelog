@@ -64,7 +64,8 @@ entries note the affected module.
 
 - **mmr:** `LeafValue(i, tsLeafData, entryDigest)`, the draft -01 leaf value
   (section 4.3), which refuses an index whose position wraps
-  (`ErrLeafIndexOverflow`). `IncludedRootChecked`, a checked single-path
+  (`ErrLeafIndexOverflow`) and an entry digest that is not 32 bytes
+  (`ErrEntryDigestLength`). `IncludedRootChecked`, a checked single-path
   `IncludedRoot` (`ErrIndexOutOfRange`, `ErrPathTooLong`,
   `ErrPathElementLength`). `IncludedRoot` and the catenated-path walkers stay
   unbounded for consistency verification.

@@ -116,6 +116,13 @@ func TestLeafValueRefusesWrappingIndex(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestLeafValueRefusesWrongLengthDigest(t *testing.T) {
+	for _, n := range []int{0, 31, 33} {
+		_, err := LeafValue(0, nil, make([]byte, n))
+		require.ErrorIs(t, err, ErrEntryDigestLength, "len %d", n)
+	}
+}
+
 func TestKAT39Leaves(t *testing.T) {
 	var k kat01
 	loadJSON(t, "mmr-profile-01-known-answers.json", &k)

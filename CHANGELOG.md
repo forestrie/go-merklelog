@@ -12,9 +12,7 @@ entries note the affected module.
   store: an index whose position wraps, an index height plus path length
   above 62, or a path element that is not 32 bytes. It also finds the
   accumulator peak of an interior node from its height plus the path length
-  (it assumed a leaf), and requires the walk to end at that peak's index, so
-  a peak value with an empty path no longer verifies at other indexes. The
-  errors wrap `ErrVerifyInclusionFailed`.
+  (it assumed a leaf). The errors wrap `ErrVerifyInclusionFailed`.
   `VerifyInclusionBagged` and `VerifyInclusionOld` are legacy, are not -01
   receipt paths, and are exempt: they keep accepting an unbounded path.
 

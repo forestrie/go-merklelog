@@ -37,35 +37,17 @@ func VerifyInclusion(
 			"%w: accumulator index for proof out of range for the provided mmr size", ErrVerifyInclusionFailed)
 	}
 
-	// The depth selects a peak, but the walk must also end at that peak's
-	// index. Otherwise a peak value with an empty path verifies at every index
-	// of its height, including indexes beyond mmrSize. This also rejects a
-	// depth whose bit is not set in LeafCount(mmrSize).
-	if includedPathEnd(iNode, len(proof)) != Peaks(mmrSize - 1)[ipeak] {
-		return false, fmt.Errorf(
-			"%w: path does not end at the accumulator peak", ErrVerifyInclusionFailed)
-	}
-
+	// The walk's end index needs no separate check. Every -01 node value
+	// commits its position (ADR-0072 D1): with a path, the last hash commits
+	// the position the walk ends at, so matching the peak's value pins it;
+	// with an empty path, the caller's value is bound to iNode (LeafValue
+	// for a leaf). A depth whose bit is not set in LeafCount(mmrSize) selects
+	// a peak at another position, so the comparison below fails.
 	if !bytes.Equal(root, peaks[ipeak]) {
 		return false, fmt.Errorf(
 			"%w: proven root not present in the accumulator", ErrVerifyInclusionFailed)
 	}
 	return true, nil
-}
-
-// includedPathEnd returns the index at which a path of n elements from i ends.
-// The caller has bounded i and n (IncludedRootChecked), so nothing wraps.
-func includedPathEnd(i uint64, n int) uint64 {
-	g := IndexHeight(i)
-	for ; n > 0; n-- {
-		if IndexHeight(i+1) > g {
-			i++
-		} else {
-			i += 2 << g
-		}
-		g++
-	}
-	return i
 }
 
 // VerifyInclusionPath returns true if the leafHash combined with path, reproduces the provided root

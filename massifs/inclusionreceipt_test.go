@@ -7,6 +7,7 @@ package massifs
 // reason to edit the copy.
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/sha256"
@@ -18,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/forestrie/go-merklelog/mmr"
+	"github.com/fxamacker/cbor/v2"
 	"github.com/stretchr/testify/require"
 	"github.com/veraison/go-cose"
 )
@@ -297,7 +299,45 @@ func TestDecodeInclusionReceiptRefusesNonDeterministicEnvelope(t *testing.T) {
 		out = append(out, with...)
 		return append(out, valid[at+replace:]...)
 	}
+	// An extra unprotected value and the verifiable-proofs map are held to
+	// the same form: the values are carried as raw bytes, so the maps'
+	// own re-encoding does not reach inside them.
+	withExtra, err := EncodeInclusionReceipt(InclusionReceipt{
+		ProtectedHeader: []byte{0xa1, 0x01, 0x26},
+		Proof:           MMRiverInclusionProof{Index: 0, TsLeafData: NewTsLeafData(1)},
+		Signature:       []byte{1, 2, 3, 4},
+		Extras:          map[int64]cbor.RawMessage{1000: {0x41, 0xaa}},
+	})
+	require.NoError(t, err)
+	extraAt := bytes.Index(withExtra, []byte{0x19, 0x03, 0xe8, 0x41, 0xaa})
+	require.Positive(t, extraAt)
+	nonShortestExtra := append(append(append([]byte{}, withExtra[:extraAt+3]...),
+		0x58, 0x01, 0xaa), withExtra[extraAt+5:]...)
+
+	_, err = EncodeInclusionReceipt(InclusionReceipt{
+		ProtectedHeader: []byte{0xa1, 0x01, 0x26},
+		Proof:           MMRiverInclusionProof{Index: 0, TsLeafData: NewTsLeafData(1)},
+		Signature:       []byte{1, 2, 3, 4},
+		Extras:          map[int64]cbor.RawMessage{1000: {0x58, 0x01, 0xaa}},
+	})
+	require.Error(t, err, "the encoder must not emit a non-shortest extra value")
+
+	proofEnc, err := EncodeInclusionProof(MMRiverInclusionProof{Index: 0, TsLeafData: NewTsLeafData(1)})
+	require.NoError(t, err)
+	proofsArr, err := canonicalReceiptCBOR.Marshal([]cbor.RawMessage{proofEnc})
+	require.NoError(t, err)
+	vpExtraKey, err := canonicalReceiptCBOR.Marshal(map[int64]cbor.RawMessage{
+		-1: proofsArr, -2: {0x01}})
+	require.NoError(t, err)
+	extraKeyReceipt, err := canonicalReceiptCBOR.Marshal(cbor.Tag{Number: 18, Content: []any{
+		[]byte{0xa1, 0x01, 0x26},
+		map[int64]cbor.RawMessage{396: vpExtraKey},
+		nil, []byte{1, 2, 3, 4}}})
+	require.NoError(t, err)
+
 	for name, enc := range map[string][]byte{
+		"a non-shortest extra value":      nonShortestExtra,
+		"an extra verifiable-proofs key":  extraKeyReceipt,
 		"a non-shortest tag head":         splice(0, 1, 0xd8, 0x12),
 		"a tag other than 18":             splice(0, 1, 0xd3),
 		"a non-shortest outer array head": splice(1, 1, 0x98, 0x04),

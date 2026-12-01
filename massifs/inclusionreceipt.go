@@ -223,6 +223,9 @@ func EncodeInclusionReceipt(r InclusionReceipt) ([]byte, error) {
 		if label == checkpointLabelVDP {
 			return nil, fmt.Errorf("extra unprotected label %d is the verifiable-proofs label", label)
 		}
+		if err := requireDeterministicItem(value); err != nil {
+			return nil, fmt.Errorf("extra unprotected label %d: %w", label, err)
+		}
 		unprotected[label] = value
 	}
 	unprotected[checkpointLabelVDP] = verifiableProofs
@@ -320,6 +323,9 @@ func decodeInclusionReceipt(data []byte) (InclusionReceipt, error) {
 		if label == checkpointLabelVDP {
 			continue
 		}
+		if err := requireDeterministicItem(value); err != nil {
+			return zero, fmt.Errorf("unprotected label %d: %w", label, err)
+		}
 		if r.Extras == nil {
 			r.Extras = map[int64]cbor.RawMessage{}
 		}
@@ -331,6 +337,9 @@ func decodeInclusionReceipt(data []byte) (InclusionReceipt, error) {
 	proofs, err := decodeCanonicalIntMap(vpRaw, "verifiable-proofs")
 	if err != nil {
 		return zero, err
+	}
+	if len(proofs) != 1 {
+		return zero, errors.New("verifiable-proofs has a key other than the inclusion proof")
 	}
 	raw, ok := proofs[checkpointKeyInclusionProof]
 	if !ok {
@@ -356,6 +365,20 @@ func decodeInclusionReceipt(data []byte) (InclusionReceipt, error) {
 		return zero, err
 	}
 	return r, nil
+}
+
+// requireDeterministicItem requires v to be exactly one CBOR item in the
+// deterministic form (ADR-0072 D6.1), as the protected header walker does.
+// Raw values are written back verbatim, so nothing else checks inside them.
+func requireDeterministicItem(v []byte) error {
+	w := headerWalker{b: v}
+	if f := w.skipItem(0); f != nil {
+		return f
+	}
+	if w.pos != len(v) {
+		return errors.New("trailing bytes after the item")
+	}
+	return nil
 }
 
 // decodeCanonicalIntMap decodes a map with integer keys and requires its

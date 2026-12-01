@@ -73,9 +73,15 @@ var (
 //   - ErrPathElementLength if a path element is not 32 bytes (the reason
 //     receipt_malformed).
 //
-// Neither changes a verdict: a path refused here cannot reproduce a peak,
-// because every -01 node value commits its position. The errors name the
-// refusal, as the shared path_bounds and inclusion_receipts vectors require.
+// For a 32-byte node value (every -01 node value, and what LeafValue builds)
+// neither changes a verdict. A path over the bound cannot reproduce a peak,
+// because every -01 node value commits its position. A wrong-length element
+// gives a hash input of the wrong length, so reaching a peak would need a
+// SHA-256 second preimage. The errors name the refusal, as the shared
+// path_bounds and inclusion_receipts vectors require. For a node value of
+// another length, the element check is what keeps the walk sound. Hash inputs
+// are unframed (BE8(pos) || left || right), so a long sibling and a short node
+// value could otherwise re-split an honest parent's preimage.
 //
 // IncludedRoot and the functions that walk catenated paths stay unbounded:
 // consistency verification uses them (protocol ADR-0072 D10.9).
@@ -87,14 +93,11 @@ func IncludedRootChecked(hasher hash.Hash, i uint64, nodeHash []byte, proof [][]
 	if i+1 == 0 || g > MaxIncludedPathHeight || uint64(len(proof)) > MaxIncludedPathHeight-g {
 		return nil, fmt.Errorf("%w: height %d, path %d", ErrPathTooLong, g, len(proof))
 	}
+	root := nodeHash
 	for k, sibling := range proof {
 		if len(sibling) != IncludedPathElementLen {
 			return nil, fmt.Errorf("%w: element %d has %d bytes", ErrPathElementLength, k, len(sibling))
 		}
-	}
-
-	root := nodeHash
-	for _, sibling := range proof {
 		if IndexHeight(i+1) > g {
 			// i is a right sibling: the parent is stored at i+1
 			i++

@@ -250,6 +250,21 @@ func TestIncludedRootCheckedBounds(t *testing.T) {
 		}
 	})
 
+	t.Run("a re-split element cannot reproduce a parent", func(t *testing.T) {
+		// Hash inputs are unframed, BE8(pos) || left || right. Without the
+		// element check, a 33-byte sibling and a 31-byte node value re-split
+		// an honest parent's preimage and reproduce its value.
+		left, right := make([]byte, 32), make([]byte, 32)
+		for k := range right {
+			left[k], right[k] = 1, 2
+		}
+		parent := HashPosPair64(sha256.New(), 3, left, right)
+		sibling := append(append([]byte{}, left...), right[0])
+		require.Equal(t, parent, IncludedRoot(sha256.New(), 1, right[1:], [][]byte{sibling}))
+		_, err := IncludedRootChecked(sha256.New(), 1, right[1:], [][]byte{sibling})
+		require.ErrorIs(t, err, ErrPathElementLength)
+	})
+
 	t.Run("agrees with IncludedRoot where it accepts", func(t *testing.T) {
 		p := path(5)
 		for i := range p {

@@ -43,7 +43,7 @@ entries note the affected module.
   `0x01` followed by the 8 byte idtimestamp (`ErrTsLeafDataUnsupported`),
   and `AddEntry` refuses ts-leaf-data that disagrees with its idTimestamp.
   `IndexLeaf` and `InsertUrkleMonotone` refuse a leaf table row that does
-  not rebuild the last appended leaf, so `AddIndexedEntry` followed by
+  not rebuild the last appended leaf (`ErrLeafTableRowMismatch`), so `AddIndexedEntry` followed by
   `IndexLeaf` cannot write a leaf its table cannot reproduce.
 
 - **massifs:** `MassifCurrentVersion` is 3, marking -01 leaves. Version 3

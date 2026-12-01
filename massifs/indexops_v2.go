@@ -283,7 +283,7 @@ func (mc *MassifContext) checkRowRebuildsLeaf(ord uint32, key uint64, valueBytes
 	n := mc.MassifLeafCount()
 	if n == 0 || uint64(ord) != n-1 {
 		return fmt.Errorf("%w: leaf table row (idtimestamp %d) at position %d, massif has %d leaves",
-			ErrTsLeafDataUnsupported, key, ord, n)
+			ErrLeafTableRowMismatch, key, ord, n)
 	}
 	i := urkle.LeafOrdinalToMMRIndex(mc.Start.FirstIndex, uint64(ord))
 	stored, err := mc.Get(i)
@@ -296,7 +296,7 @@ func (mc *MassifContext) checkRowRebuildsLeaf(ord uint32, key uint64, valueBytes
 	}
 	if !bytes.Equal(stored, want) {
 		return fmt.Errorf("%w: leaf table row (idtimestamp %d) does not rebuild leaf %d",
-			ErrTsLeafDataUnsupported, key, i)
+			ErrLeafTableRowMismatch, key, i)
 	}
 	return nil
 }

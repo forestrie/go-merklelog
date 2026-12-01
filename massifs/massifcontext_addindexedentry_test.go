@@ -138,7 +138,7 @@ func TestMassifContext_IndexLeaf_RefusesRowThatDoesNotRebuildLeaf(t *testing.T) 
 		require.NoError(t, err)
 
 		err = mc.IndexLeaf(row.idTimestamp, row.digest)
-		require.ErrorIs(t, err, ErrTsLeafDataUnsupported, name)
+		require.ErrorIs(t, err, ErrLeafTableRowMismatch, name)
 	}
 
 	mc, err := CreateFirstMassifContext(context.Background(), 1, 3)
@@ -167,6 +167,6 @@ func TestMassifContext_InsertUrkleMonotone_RefusesRowAtWrongPosition(t *testing.
 		}
 		// The row rebuilds the last leaf, but would land at ordinal 0.
 		_, err = mc.InsertUrkleMonotone(key, d[:])
-		require.ErrorIs(t, err, ErrTsLeafDataUnsupported, name)
+		require.ErrorIs(t, err, ErrLeafTableRowMismatch, name)
 	}
 }

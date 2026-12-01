@@ -12,6 +12,7 @@ var (
 	ErrMassifFull               = errors.New("the current massif is full")
 	ErrMassifVersionAppend      = errors.New("appending needs a massif at the current version")
 	ErrTsLeafDataUnsupported    = errors.New("ts-leaf-data must be 0x01 followed by the 8 byte idtimestamp")
+	ErrLeafTableRowMismatch     = errors.New("the leaf table row does not rebuild its leaf")
 	ErrAncestorStackUnderfilled = errors.New("the ancestor stack data is to short to be valid")
 	ErrAncestorStackInvalid     = errors.New("the ancestor stack is invalid due to bad header information")
 	ErrIndexNotInMassif         = errors.New("mmr index not in the massif")

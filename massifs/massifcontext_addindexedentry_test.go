@@ -55,14 +55,13 @@ func TestMassifContext_IndexLeaf_UpdatesUrkleAndBloom(t *testing.T) {
 	mc, err := CreateFirstMassifContext(context.Background(), 1, 3)
 	require.NoError(t, err)
 
-	// Append first MMR leaf, then index it.
-	leaf := sha256.Sum256([]byte("mmr-leaf"))
-	_, err = mc.AddIndexedEntry(tsLeafData(1), leaf[:])
-	require.NoError(t, err)
-
 	idTimestamp := uint64(0x0102030405060708)
-	// valueBytes is the content-hash, which is stored directly in the trie (not the MMR leaf hash).
+	// valueBytes is the entry digest, which is stored directly in the trie (not the MMR leaf hash).
 	valueBytes := sha256.Sum256([]byte("content-hash"))
+
+	// Append first MMR leaf, then index it: the row must rebuild the leaf.
+	_, err = mc.AddIndexedEntry(tsLeafData(idTimestamp), valueBytes[:])
+	require.NoError(t, err)
 
 	// extraData[0] overrides bloom0 element and is NOT stored in the Urkle leaf record.
 	extra0 := make([]byte, ValueBytes)
@@ -118,4 +117,33 @@ func TestMassifContext_IndexLeaf_UpdatesUrkleAndBloom(t *testing.T) {
 	ok, err = bloom.MaybeContainsV1(region, 3, want3[:])
 	require.NoError(t, err)
 	require.True(t, ok)
+}
+
+// TestMassifContext_IndexLeaf_RefusesRowThatDoesNotRebuildLeaf: the leaf table
+// row must reproduce the leaf AddIndexedEntry just appended, or an auditor
+// cannot recompute it (protocol ADR-0072 D1).
+func TestMassifContext_IndexLeaf_RefusesRowThatDoesNotRebuildLeaf(t *testing.T) {
+	d := sha256.Sum256([]byte("d"))
+	other := sha256.Sum256([]byte("other"))
+	for name, row := range map[string]struct {
+		idTimestamp uint64
+		digest      []byte
+	}{
+		"other idtimestamp": {6, d[:]},
+		"other digest":      {5, other[:]},
+	} {
+		mc, err := CreateFirstMassifContext(context.Background(), 1, 3)
+		require.NoError(t, err)
+		_, err = mc.AddIndexedEntry(tsLeafData(5), d[:])
+		require.NoError(t, err)
+
+		err = mc.IndexLeaf(row.idTimestamp, row.digest)
+		require.ErrorIs(t, err, ErrTsLeafDataUnsupported, name)
+	}
+
+	mc, err := CreateFirstMassifContext(context.Background(), 1, 3)
+	require.NoError(t, err)
+	_, err = mc.AddIndexedEntry(tsLeafData(5), d[:])
+	require.NoError(t, err)
+	require.NoError(t, mc.IndexLeaf(5, d[:]))
 }

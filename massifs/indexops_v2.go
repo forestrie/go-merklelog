@@ -1,14 +1,17 @@
 package massifs
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/forestrie/go-merklelog/bloom"
 	"github.com/forestrie/go-merklelog/massifs/snowflakeid"
+	"github.com/forestrie/go-merklelog/mmr"
 	"github.com/forestrie/go-merklelog/urkle"
 )
 
@@ -266,6 +269,31 @@ func (mc *MassifContext) UpdateBloomFilters(valueBytes []byte, extraData ...[]by
 	return nil
 }
 
+// checkLastLeafRebuilds refuses a leaf table row that does not reproduce the
+// last leaf appended to the massif. The row (key, valueBytes) must rebuild
+// that leaf as mmr.LeafValue(i, 0x01||BE8(key), valueBytes), so an auditor can
+// recompute every leaf from the table (protocol ADR-0072 D1). AddIndexedEntry
+// pairs with IndexLeaf, and this is where the pair is held to one entry.
+func (mc *MassifContext) checkLastLeafRebuilds(key uint64, valueBytes []byte) error {
+	if mc.Start.Version != MassifCurrentVersion || mc.MassifLeafCount() == 0 {
+		return nil
+	}
+	i := mmr.MMRIndex(mmr.LeafCount(mc.Start.FirstIndex) + mc.MassifLeafCount() - 1)
+	stored, err := mc.Get(i)
+	if err != nil {
+		return err
+	}
+	want, err := mmr.LeafValue(i, binary.BigEndian.AppendUint64([]byte{0x01}, key), valueBytes)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(stored, want) {
+		return fmt.Errorf("%w: leaf table row (idtimestamp %d) does not rebuild leaf %d",
+			ErrTsLeafDataUnsupported, key, i)
+	}
+	return nil
+}
+
 // InsertUrkleMonotone inserts (key,valueBytes) into the v2 Urkle index, persists the frontier,
 // and stores up to 3 auxiliary extra fields in the leaf table record.
 //
@@ -278,6 +306,9 @@ func (mc *MassifContext) InsertUrkleMonotone(key uint64, valueBytes []byte, extr
 	}
 	if len(valueBytes) != ValueBytes {
 		return 0, fmt.Errorf("valueBytes must be %d bytes", ValueBytes)
+	}
+	if err := mc.checkLastLeafRebuilds(key, valueBytes); err != nil {
+		return 0, err
 	}
 
 	leafTable, err := mc.UrkleLeafTableRegion()

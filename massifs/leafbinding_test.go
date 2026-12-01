@@ -223,6 +223,19 @@ func TestAddEntryRefusesTsLeafDataOfAnotherIDTimestamp(t *testing.T) {
 	require.Zero(t, mc.Count())
 }
 
+// TestV2LayoutIsSharedByLaterVersions: the layout predicates compare layouts,
+// not the current version (ADR-0072 D8), so versions 2 and 3, and any later
+// one, have the same index size and log start. Versions are given literally.
+func TestV2LayoutIsSharedByLaterVersions(t *testing.T) {
+	for _, v := range []uint16{2, 3, 4} {
+		start := NewMassifStart(0, 1, 3, 0, 0)
+		start.Version = v
+		mc := MassifContext{Start: start}
+		require.NotZero(t, mc.IndexSize(), "version %d", v)
+		require.Equal(t, mc.IndexEnd()+ValueBytes*MaxMMRHeight, mc.LogStart(), "version %d", v)
+	}
+}
+
 // asV2 rewrites a massif's start header as format version 2, which has the
 // layout version 3 shares.
 func asV2(t *testing.T, mc MassifContext) []byte {

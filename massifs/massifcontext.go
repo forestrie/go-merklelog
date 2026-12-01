@@ -686,16 +686,11 @@ func (mc MassifContext) PeakStackStart() uint64 {
 }
 
 func (mc MassifContext) LogStart() uint64 {
-	switch mc.Start.Version {
-	case 1:
-		fallthrough
-	case 2:
-		fallthrough
-	case MassifCurrentVersion:
+	// Version 1 and later reserve the fixed peak stack allocation.
+	if mc.Start.Version >= 1 {
 		return mc.IndexEnd() + ValueBytes*MaxMMRHeight
-	default:
-		return mc.IndexEnd() + ValueBytes*mc.Start.PeakStackLen
 	}
+	return mc.IndexEnd() + ValueBytes*mc.Start.PeakStackLen
 }
 
 func (mc MassifContext) GetLastValue() []byte {

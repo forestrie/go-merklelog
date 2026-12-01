@@ -102,14 +102,15 @@ func (mc *MassifContext) NextIDTimestamp(ctx context.Context, st *snowflakeid.ID
 }
 
 // hasV2Index reports whether the massif has the v2 index layout (Bloom +
-// Urkle). Versions 2 and 3 share it; version 3 only marks -01 leaves.
+// Urkle). Version 2 introduced it and later versions keep it; version 3 only
+// marks -01 leaves.
 func (mc MassifContext) hasV2Index() bool {
-	return mc.Start.Version == MassifVersionV2 || mc.Start.Version == MassifCurrentVersion
+	return mc.Start.Version >= MassifVersionV2
 }
 
 func (mc MassifContext) requireV2Index() error {
 	if !mc.hasV2Index() {
-		return fmt.Errorf("unsupported massif version %d (need %d or %d)", mc.Start.Version, MassifVersionV2, MassifCurrentVersion)
+		return fmt.Errorf("unsupported massif version %d (need %d or later)", mc.Start.Version, MassifVersionV2)
 	}
 	if mc.Start.MassifHeight == 0 {
 		return fmt.Errorf("invalid massifHeight=0")

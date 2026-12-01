@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/forestrie/go-merklelog/mmr"
 	"github.com/fxamacker/cbor/v2"
@@ -386,6 +387,12 @@ func VerifyInclusionReceipt(
 	idtimestamp, err := IDTimestampFromTsLeafData(r.Proof.TsLeafData)
 	if err != nil {
 		return nil, err
+	}
+	// An entry is a leaf (spec section 4). 2^64-1 is exempt: IndexHeight
+	// reports it as non-leaf, and V35 requires path_too_long for it.
+	if r.Proof.Index != math.MaxUint64 && mmr.IndexHeight(r.Proof.Index) != 0 {
+		return nil, fmt.Errorf("%w: mmr index %d is not a leaf",
+			ErrTsLeafDataUnsupported, r.Proof.Index)
 	}
 	leaf, err := mmr.LeafValue(r.Proof.Index, r.Proof.TsLeafData, entryDigest)
 	if err != nil {

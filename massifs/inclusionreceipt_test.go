@@ -308,6 +308,24 @@ func TestDecodeInclusionReceiptRefusesNonDeterministicEnvelope(t *testing.T) {
 	}
 }
 
+// A receipt that checks an entry names a leaf: ts-leaf-data on an interior
+// node's proof is ts_leaf_data_unsupported, before any hash is taken (spec
+// section 4, layer C).
+func TestVerifyInclusionReceiptRefusesTsLeafDataOnAnInteriorNode(t *testing.T) {
+	f := mp01Load(t)
+	verifier := mp01SealerVerifier(t, f)
+	// {1: -7, 395: 3}
+	protected := []byte{0xa2, 0x01, 0x26, 0x19, 0x01, 0x8b, 0x03}
+	receipt, err := EncodeInclusionReceipt(InclusionReceipt{
+		ProtectedHeader: protected,
+		Proof:           MMRiverInclusionProof{Index: 2, TsLeafData: NewTsLeafData(1)},
+		Signature:       make([]byte, 64),
+	})
+	require.NoError(t, err)
+	_, err = VerifyInclusionReceipt(receipt, verifier, make([]byte, 32))
+	require.ErrorIs(t, err, ErrTsLeafDataUnsupported)
+}
+
 func TestVerifyInclusionReceiptRequiresAVerifier(t *testing.T) {
 	_, err := VerifyInclusionReceipt(nil, nil, make([]byte, 32))
 	require.ErrorIs(t, err, ErrVerifierRequired)

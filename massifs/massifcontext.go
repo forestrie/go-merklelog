@@ -340,8 +340,10 @@ func (mc *MassifContext) Append(value []byte) (uint64, error) {
 // the leaf is bound to its index in the next massif. A failed batch that is
 // redelivered lands at new indices and is bound to those.
 //
-// tsLeafData is opaque to this package. entryDigest must be 32 bytes. It
-// refuses a massif below MassifCurrentVersion (ErrMassifVersionAppend): -01
+// tsLeafData must be 0x01 followed by the 8 byte idtimestamp, the only form a
+// Forestrie leaf takes (ADR-0072 D1); any other shape is refused with
+// ErrTsLeafDataUnsupported, so no leaf is written that a receipt cannot
+// reproduce. entryDigest must be 32 bytes. It refuses a massif below MassifCurrentVersion (ErrMassifVersionAppend): -01
 // leaves never join a -00 massif, and there is no migration (ADR-0072 D8).
 //
 // On error, the current data buffer should be discarded entirely (not written
@@ -359,6 +361,9 @@ func (mc *MassifContext) AddIndexedEntry(tsLeafData, entryDigest []byte) (uint64
 	if mc.Start.Version != MassifCurrentVersion {
 		return 0, fmt.Errorf("%w: massif version %d, need %d",
 			ErrMassifVersionAppend, mc.Start.Version, MassifCurrentVersion)
+	}
+	if len(tsLeafData) != 9 || tsLeafData[0] != 0x01 {
+		return 0, fmt.Errorf("%w: %d bytes", ErrTsLeafDataUnsupported, len(tsLeafData))
 	}
 	if len(entryDigest) != ValueBytes {
 		return 0, ErrLogValueBadSize

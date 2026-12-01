@@ -186,6 +186,25 @@ func TestAddIndexedEntryRefusesBadDigest(t *testing.T) {
 	require.Zero(t, mc.Count())
 }
 
+// TestAddIndexedEntryRefusesBadTsLeafData: every Forestrie leaf commits
+// 0x01 || BE8(idtimestamp), never empty (protocol ADR-0072 D1).
+func TestAddIndexedEntryRefusesBadTsLeafData(t *testing.T) {
+	mc, err := CreateFirstMassifContext(context.Background(), 1, 3)
+	require.NoError(t, err)
+	d := sha256.Sum256([]byte("d"))
+	for name, ts := range map[string][]byte{
+		"nil":          nil,
+		"empty":        {},
+		"short":        tsLeafData(1)[:8],
+		"long":         append(tsLeafData(1), 0),
+		"wrong prefix": append([]byte{0x02}, tsLeafData(1)[1:]...),
+	} {
+		_, err := mc.AddIndexedEntry(ts, d[:])
+		require.ErrorIs(t, err, ErrTsLeafDataUnsupported, name)
+	}
+	require.Zero(t, mc.Count())
+}
+
 // asV2 rewrites a massif's start header as format version 2, which has the
 // layout version 3 shares.
 func asV2(t *testing.T, mc MassifContext) []byte {

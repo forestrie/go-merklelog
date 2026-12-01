@@ -57,7 +57,7 @@ func TestMassifRollsOverAfterOneBasedHeightLeaves(t *testing.T) {
 
 		var leaves uint64
 		for {
-			if _, err := mc.AddIndexedEntry(nil, value[:]); err != nil {
+			if _, err := mc.AddIndexedEntry(tsLeafData(1), value[:]); err != nil {
 				if !errors.Is(err, ErrMassifFull) {
 					t.Fatalf("h=%d leaf %d: %v", h, leaves, err)
 				}

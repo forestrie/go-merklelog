@@ -31,7 +31,7 @@ func TestMassifContext_AddIndexedEntry_DoesNotMutateIndexRegions(t *testing.T) {
 	nodeStoreSnap := append([]byte(nil), nodeStoreBefore...)
 
 	leaf := sha256.Sum256([]byte("mmr-leaf"))
-	_, err = mc.AddIndexedEntry(nil, leaf[:])
+	_, err = mc.AddIndexedEntry(tsLeafData(1), leaf[:])
 	require.NoError(t, err)
 
 	bloomAfter, err := mc.BloomRegion()
@@ -57,7 +57,7 @@ func TestMassifContext_IndexLeaf_UpdatesUrkleAndBloom(t *testing.T) {
 
 	// Append first MMR leaf, then index it.
 	leaf := sha256.Sum256([]byte("mmr-leaf"))
-	_, err = mc.AddIndexedEntry(nil, leaf[:])
+	_, err = mc.AddIndexedEntry(tsLeafData(1), leaf[:])
 	require.NoError(t, err)
 
 	idTimestamp := uint64(0x0102030405060708)

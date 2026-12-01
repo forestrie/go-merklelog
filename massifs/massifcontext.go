@@ -106,6 +106,13 @@ func (mc *MassifContext) CreatePeakStackMap() error {
 }
 
 func (mc *MassifContext) StartNextMassif() error {
+	// The successor is stamped with the current version, so a head of any
+	// other version would put two leaf formulas in one log (ADR-0072 D8).
+	if mc.Start.Version != MassifCurrentVersion {
+		return fmt.Errorf("%w: massif version %d, need %d",
+			ErrMassifVersionAppend, mc.Start.Version, MassifCurrentVersion)
+	}
+
 	// re-create Start for the new blob
 
 	var err error

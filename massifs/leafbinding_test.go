@@ -253,7 +253,8 @@ func TestVersion2MassifsStayReadableButAreNotAppended(t *testing.T) {
 	ctx := context.Background()
 	mc, err := CreateFirstMassifContext(ctx, 1, 3)
 	require.NoError(t, err)
-	for i := uint64(1); i <= 3; i++ {
+	// Height 3 holds 4 leaves: the head is full.
+	for i := uint64(1); i <= 4; i++ {
 		d := sha256.Sum256([]byte{byte(i)})
 		_, err := mc.AddEntry(tsLeafData(i), i, nil, nil, nil, d[:])
 		require.NoError(t, err)
@@ -288,5 +289,13 @@ func TestVersion2MassifsStayReadableButAreNotAppended(t *testing.T) {
 		require.ErrorIs(t, err, ErrMassifVersionAppend)
 		_, err = v2.AddIndexedEntry(tsLeafData(9), d[:])
 		require.ErrorIs(t, err, ErrMassifVersionAppend)
+	})
+
+	t.Run("rollover refused", func(t *testing.T) {
+		v2, err := GetMassifContext(ctx, store, 0)
+		require.NoError(t, err)
+		err = InitAppendContext(ctx, store, &v2)
+		require.ErrorIs(t, err, ErrMassifVersionAppend)
+		require.Equal(t, uint32(0), v2.Start.MassifIndex)
 	})
 }

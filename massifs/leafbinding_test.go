@@ -240,11 +240,22 @@ func TestV2LayoutIsSharedByLaterVersions(t *testing.T) {
 // layout version 3 shares.
 func asV2(t *testing.T, mc MassifContext) []byte {
 	t.Helper()
+	return asVersion(t, mc, MassifVersionV2)
+}
+
+// asVersion rewrites a massif's start header as the given format version.
+func asVersion(t *testing.T, mc MassifContext, version uint16) []byte {
+	t.Helper()
 	data := append([]byte(nil), mc.Data...)
 	binary.BigEndian.PutUint16(
-		data[MassifStartKeyVersionFirstByte:MassifStartKeyVersionEnd], MassifVersionV2)
+		data[MassifStartKeyVersionFirstByte:MassifStartKeyVersionEnd], version)
 	return data
 }
+
+// laterMassifVersion is a format version after the current one: the append
+// gates refuse any version other than MassifCurrentVersion (ADR-0072 D8), so
+// a later one is refused too.
+const laterMassifVersion = uint16(MassifCurrentVersion) + 1
 
 // TestVersion2MassifsStayReadableButAreNotAppended: there is no migration
 // (protocol ADR-0072 D8), so a v2 head is refused for append, and a v2 massif
@@ -260,6 +271,7 @@ func TestVersion2MassifsStayReadableButAreNotAppended(t *testing.T) {
 		require.NoError(t, err)
 	}
 	store := ownedStore{newMemStore(asV2(t, mc), nil)}
+	laterStore := ownedStore{newMemStore(asVersion(t, mc, laterMassifVersion), nil)}
 
 	t.Run("readable", func(t *testing.T) {
 		v2, err := GetMassifContext(ctx, store, 0)
@@ -278,26 +290,28 @@ func TestVersion2MassifsStayReadableButAreNotAppended(t *testing.T) {
 		require.Equal(t, want, got)
 	})
 
-	t.Run("append refused", func(t *testing.T) {
-		_, err := GetAppendContext(ctx, store, 1, 3)
-		require.ErrorIs(t, err, ErrMassifVersionAppend)
+	for name, store := range map[string]ownedStore{"v2": store, "later version": laterStore} {
+		t.Run("append refused, "+name, func(t *testing.T) {
+			_, err := GetAppendContext(ctx, store, 1, 3)
+			require.ErrorIs(t, err, ErrMassifVersionAppend)
 
-		v2, err := GetMassifContext(ctx, store, 0)
-		require.NoError(t, err)
-		d := sha256.Sum256([]byte("more"))
-		_, err = v2.AddEntry(tsLeafData(9), 9, nil, nil, nil, d[:])
-		require.ErrorIs(t, err, ErrMassifVersionAppend)
-		_, err = v2.AddIndexedEntry(tsLeafData(9), d[:])
-		require.ErrorIs(t, err, ErrMassifVersionAppend)
-	})
+			head, err := GetMassifContext(ctx, store, 0)
+			require.NoError(t, err)
+			d := sha256.Sum256([]byte("more"))
+			_, err = head.AddEntry(tsLeafData(9), 9, nil, nil, nil, d[:])
+			require.ErrorIs(t, err, ErrMassifVersionAppend)
+			_, err = head.AddIndexedEntry(tsLeafData(9), d[:])
+			require.ErrorIs(t, err, ErrMassifVersionAppend)
+		})
 
-	t.Run("rollover refused", func(t *testing.T) {
-		v2, err := GetMassifContext(ctx, store, 0)
-		require.NoError(t, err)
-		err = InitAppendContext(ctx, store, &v2)
-		require.ErrorIs(t, err, ErrMassifVersionAppend)
-		require.Equal(t, uint32(0), v2.Start.MassifIndex)
-	})
+		t.Run("rollover refused, "+name, func(t *testing.T) {
+			head, err := GetMassifContext(ctx, store, 0)
+			require.NoError(t, err)
+			err = InitAppendContext(ctx, store, &head)
+			require.ErrorIs(t, err, ErrMassifVersionAppend)
+			require.Equal(t, uint32(0), head.Start.MassifIndex)
+		})
+	}
 }
 
 // TestGetAppendContextRefusesNonFullVersion2Head: the version gate in
@@ -310,8 +324,10 @@ func TestGetAppendContextRefusesNonFullVersion2Head(t *testing.T) {
 	d := sha256.Sum256([]byte("one"))
 	_, err = mc.AddEntry(tsLeafData(1), 1, nil, nil, nil, d[:])
 	require.NoError(t, err)
-	store := ownedStore{newMemStore(asV2(t, mc), nil)}
+	for name, version := range map[string]uint16{"v2": MassifVersionV2, "later version": laterMassifVersion} {
+		store := ownedStore{newMemStore(asVersion(t, mc, version), nil)}
 
-	_, err = GetAppendContext(ctx, store, 1, 3)
-	require.ErrorIs(t, err, ErrMassifVersionAppend)
+		_, err = GetAppendContext(ctx, store, 1, 3)
+		require.ErrorIs(t, err, ErrMassifVersionAppend, name)
+	}
 }

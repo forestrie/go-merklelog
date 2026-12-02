@@ -429,6 +429,33 @@ func TestVerifyInclusionReceiptRefusesTsLeafDataOnAnInteriorNode(t *testing.T) {
 	}
 }
 
+// A present but empty ts-leaf-data (h'') is not absent: -01 section 5 omits
+// an empty ts-leaf-data so that a proof has one encoding, so h'' is refused
+// as receipt_malformed at decode, before any ts-leaf-data rule, at an interior
+// index and at a leaf alike. EncodeInclusionReceipt cannot write it, so the
+// proof is built by hand.
+func TestVerifyInclusionReceiptRefusesAnEmptyTsLeafData(t *testing.T) {
+	f := mp01Load(t)
+	verifier := mp01SealerVerifier(t, f)
+	// {1: -7, 395: 3}
+	protected := []byte{0xa2, 0x01, 0x26, 0x19, 0x01, 0x8b, 0x03}
+	for name, proof := range map[string][]byte{
+		"interior index 2": {0x83, 0x02, 0x80, 0x40}, // [2, [], h'']
+		"leaf index 0":     {0x83, 0x00, 0x80, 0x40}, // [0, [], h'']
+	} {
+		receipt, err := canonicalReceiptCBOR.Marshal(cbor.Tag{Number: 18, Content: []any{
+			protected,
+			map[int64]any{checkpointLabelVDP: map[int64]any{checkpointKeyInclusionProof: [][]byte{proof}}},
+			nil,
+			make([]byte, 64),
+		}})
+		require.NoError(t, err, name)
+		_, err = VerifyInclusionReceipt(receipt, verifier, make([]byte, 32))
+		require.ErrorIs(t, err, ErrReceiptMalformed, name)
+		require.NotErrorIs(t, err, ErrTsLeafDataUnsupported, name)
+	}
+}
+
 // V35: the index 2^64-1 is path_too_long, not a leaf-index or signature
 // refusal.
 func TestVerifyInclusionReceiptRefusesTheMaximumIndexAsPathTooLong(t *testing.T) {

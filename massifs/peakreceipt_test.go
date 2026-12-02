@@ -65,15 +65,37 @@ func (f *receiptFixture) seal(
 	require.NoError(t, err)
 	opts := extra
 	if peakReceipts {
-		var ts []byte
-		if mmr.IndexHeight(mmr.Peaks(f.mc.RangeCount() - 1)[len(accumulator)-1]) == 0 {
-			ts = NewTsLeafData(f.idstamps[len(f.idstamps)-1])
-		}
-		opts = append(opts, WithPeakReceipts([]byte("log-key-1"), ts))
+		ts := NewTsLeafData(f.idstamps[len(f.idstamps)-1])
+		opts = append(opts, WithPeakReceipts(sealPeakReceipts(
+			t, signer, []byte("log-key-1"), f.mc.RangeCount(), accumulator, ts)))
 	}
 	signed, err := SignCheckpointReceipt(signer, proof, accumulator, opts...)
 	require.NoError(t, err)
 	return signed
+}
+
+// sealPeakReceipts composes the peak receipts a checkpoint carries (ADR-0072
+// D9) as a sealer does: SignPeakReceipts signs each peak of the accumulator,
+// then each receipt gets the empty-path proof of its peak, with leafPeakTs as
+// the ts-leaf-data when the peak is a leaf.
+func sealPeakReceipts(
+	t *testing.T, signer cose.Signer, kid []byte, size uint64, accumulator [][]byte, leafPeakTs []byte,
+) [][]byte {
+	t.Helper()
+	receipts, err := SignPeakReceipts(signer, kid, accumulator)
+	require.NoError(t, err)
+	positions := mmr.Peaks(size - 1)
+	require.Len(t, positions, len(receipts))
+	encoded := make([][]byte, len(receipts))
+	for i, r := range receipts {
+		r.Proof = MMRiverInclusionProof{Index: positions[i], InclusionPath: [][]byte{}}
+		if mmr.IndexHeight(positions[i]) == 0 {
+			r.Proof.TsLeafData = leafPeakTs
+		}
+		encoded[i], err = EncodeInclusionReceipt(r)
+		require.NoError(t, err)
+	}
+	return encoded
 }
 
 // The sealer opts in to pre-signed peak receipts: one -01 receipt of
@@ -290,7 +312,7 @@ func TestCheckpointReceiptUnprotectedExtrasRoundTrip(t *testing.T) {
 
 	data, err := SignCheckpointReceipt(
 		signer, proof, accumulator,
-		WithPeakReceipts([]byte("kid"), NewTsLeafData(1)),
+		WithPeakReceipts(sealPeakReceipts(t, signer, []byte("kid"), sizes[2], accumulator, NewTsLeafData(1))),
 		WithUnprotectedExtras(map[int64]cbor.RawMessage{SealDelegationProofLabel: delegation}))
 	require.NoError(t, err)
 

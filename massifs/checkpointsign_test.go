@@ -79,7 +79,8 @@ func TestSignCheckpointReceiptEmitsLowSSignatures(t *testing.T) {
 	halfN := new(big.Int).Rsh(elliptic.P256().Params().N, 1)
 	// 32 independent signatures: all-low-s by chance is ~2^-32.
 	for range 32 {
-		data, err := SignCheckpointReceipt(signer, proof, accumulator, WithPeakReceipts(nil, NewTsLeafData(1)))
+		data, err := SignCheckpointReceipt(signer, proof, accumulator, WithPeakReceipts(
+			sealPeakReceipts(t, signer, nil, sizes[2], accumulator, NewTsLeafData(1))))
 		require.NoError(t, err)
 		r, err := DecodeCheckpointReceipt(data)
 		require.NoError(t, err)

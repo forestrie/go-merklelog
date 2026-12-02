@@ -96,12 +96,13 @@ entries note the affected module.
   - `NewReceipt` returns the encoded receipt (`[]byte`), not a
     `*cose.CoseSign1Message`, and fills a leaf's ts-leaf-data from the
     massif's leaf table (`MassifContext.LeafIDTimestamp`).
-  - `SignPeakReceipts` is unexported: peak receipts are signed only with the
-    receipt of consistency that signs their accumulator, each peak's node
-    index derived from the sealed size. `WithPeakReceipts(kid,
-    heightZeroTsLeafData)` takes the one leaf peak's ts-leaf-data
-    (`NewTsLeafData`), required when the sealed size has a height-0 peak.
-    Each peak receipt is a complete -01 receipt of inclusion.
+  - `SignPeakReceipts` returns `[]InclusionReceipt`, each signed over its
+    peak with no proof set; the issuer sets the proof and encodes with
+    `EncodeInclusionReceipt`. `WithPeakReceipts(receipts [][]byte)` carries
+    the issuer's encoded peak receipts verbatim, and no longer signs. A
+    sealer composes ADR-0072 D9's form: sign the accumulator's peaks, give
+    each the empty-path proof of its peak (with the leaf's ts-leaf-data for
+    a leaf peak), and carry them.
 - **massifs:** one walker reads every receipt's protected header (ADR-0072
   D6, D7), for inclusion and consistency receipts. It replaces the
   allowlist of value types: unread labels of any type are skipped with deep

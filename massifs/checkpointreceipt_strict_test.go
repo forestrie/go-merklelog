@@ -190,7 +190,7 @@ func TestDecodeCheckpointReceiptAcceptsTaggedUnprotectedValues(t *testing.T) {
 	require.NoError(t, err)
 
 	data, err := SignCheckpointReceipt(signer, proof, accumulator,
-		WithPeakReceipts([]byte("kid-1"), nil),
+		WithPeakReceipts(sealPeakReceipts(t, signer, []byte("kid-1"), 7, accumulator, nil)),
 		WithUnprotectedExtras(map[int64]cbor.RawMessage{SealDelegationProofLabel: delegation}))
 	require.NoError(t, err)
 

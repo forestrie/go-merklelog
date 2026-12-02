@@ -190,10 +190,10 @@ func TestMMRProfile01PeakReceipts(t *testing.T) {
 	}
 }
 
-// The consistency-receipt path signs the vectors' peak receipts: every byte
-// but the signature (which a fresh key and a hedged ECDSA make differ) is the
-// vectors', so each peak's node index, the leaf peak's ts-leaf-data and the
-// protected header are what -01 and ADR-0072 D9 fix.
+// Composed as a sealer composes them (sealPeakReceipts), the carried peak
+// receipts are the vectors': every byte but the signature (which a fresh key
+// and a hedged ECDSA make differ), so each peak's node index, the leaf peak's
+// ts-leaf-data and the protected header are what -01 and ADR-0072 D9 fix.
 func TestSignedPeakReceiptsMatchTheVectors(t *testing.T) {
 	f := mp01Load(t)
 	store := &memNodes{}
@@ -207,8 +207,9 @@ func TestSignedPeakReceiptsMatchTheVectors(t *testing.T) {
 
 	signer, verifier := newES256Signer(t)
 	last := f.Log.Entries[len(f.Log.Entries)-1]
-	data, err := SignCheckpointReceipt(signer, proof, accumulator,
-		WithPeakReceipts(kat39Bytes(t, f.Keys.Sealer.KidHex), kat39Bytes(t, last.TsLeafDataHex)))
+	data, err := SignCheckpointReceipt(signer, proof, accumulator, WithPeakReceipts(sealPeakReceipts(
+		t, signer, kat39Bytes(t, f.Keys.Sealer.KidHex), f.Log.Size, accumulator,
+		kat39Bytes(t, last.TsLeafDataHex))))
 	require.NoError(t, err)
 	checkpoint, err := DecodeCheckpointReceipt(data)
 	require.NoError(t, err)
@@ -226,28 +227,55 @@ func TestSignedPeakReceiptsMatchTheVectors(t *testing.T) {
 	}
 }
 
-// The caller supplies ts-leaf-data only for a height-0 peak: required when
-// the sealed size has one, refused when it has none, and read strictly.
-func TestSignPeakReceiptsTsLeafDataFollowsTheSealedSize(t *testing.T) {
-	signer, _ := newES256Signer(t)
-	seal := func(nLeaves int, ts []byte) error {
-		store, sizes := newFixtureMMR(t, nLeaves)
-		size := sizes[nLeaves-1]
-		proof, err := BuildConsistencyProof(store, 0, size)
-		require.NoError(t, err)
-		accumulator, err := mmr.PeakHashes(store, size-1)
-		require.NoError(t, err)
-		_, err = SignCheckpointReceipt(signer, proof, accumulator, WithPeakReceipts(nil, ts))
-		return err
-	}
+// SignPeakReceipts signs every peak it is given and attaches no proof: the
+// signature covers only the protected header and the detached peak, so the
+// issuer sets the proof (D9's empty-path proof, or any minted one) after.
+func TestSignPeakReceiptsSignsEachPeakAndAttachesNoProof(t *testing.T) {
+	store, sizes := newFixtureMMR(t, 3) // MMR(4): an interior peak and a leaf peak
+	accumulator, err := mmr.PeakHashes(store, sizes[2]-1)
+	require.NoError(t, err)
+	signer, verifier := newES256Signer(t)
 
-	// 3 leaves: MMR(4) ends in a leaf peak. 4 leaves: MMR(7) is one peak.
-	require.NoError(t, seal(3, NewTsLeafData(9)))
-	require.ErrorIs(t, seal(3, nil), ErrTsLeafDataUnsupported)
-	require.ErrorIs(t, seal(3, []byte{0x02, 0, 0, 0, 0, 0, 0, 0, 9}), ErrTsLeafDataUnsupported)
-	require.ErrorIs(t, seal(3, NewTsLeafData(9)[:8]), ErrTsLeafDataUnsupported)
-	require.NoError(t, seal(4, nil))
-	require.ErrorContains(t, seal(4, NewTsLeafData(9)), "no height-0 peak")
+	receipts, err := SignPeakReceipts(signer, []byte("kid"), accumulator)
+	require.NoError(t, err)
+	require.Len(t, receipts, len(accumulator))
+	// {1: -7, 4: 'kid', 395: 3}
+	protected := []byte{0xa3, 0x01, 0x26, 0x04, 0x43, 'k', 'i', 'd', 0x19, 0x01, 0x8b, 0x03}
+	positions := mmr.Peaks(sizes[2] - 1)
+	for i, r := range receipts {
+		require.Equal(t, protected, r.ProtectedHeader, i)
+		require.Equal(t, MMRiverInclusionProof{}, r.Proof, i)
+		require.Empty(t, r.Extras, i)
+
+		r.Proof = MMRiverInclusionProof{Index: positions[i], InclusionPath: [][]byte{}}
+		if mmr.IndexHeight(positions[i]) == 0 {
+			r.Proof.TsLeafData = NewTsLeafData(1)
+		}
+		encoded, err := EncodeInclusionReceipt(r)
+		require.NoError(t, err)
+		got, header, err := decodeForVerification(encoded)
+		require.NoError(t, err, i)
+		_, err = verifyInclusionPath(got, header, accumulator[i], verifier)
+		require.NoError(t, err, i)
+	}
+}
+
+// WithPeakReceipts carries the issuer's receipts verbatim, in the order
+// given, under SealPeakReceiptsLabel.
+func TestWithPeakReceiptsCarriesTheReceiptsVerbatim(t *testing.T) {
+	store, sizes := newFixtureMMR(t, 3)
+	proof, err := BuildConsistencyProof(store, 0, sizes[2])
+	require.NoError(t, err)
+	accumulator, err := mmr.PeakHashes(store, sizes[2]-1)
+	require.NoError(t, err)
+	signer, _ := newES256Signer(t)
+
+	carried := sealPeakReceipts(t, signer, nil, sizes[2], accumulator, NewTsLeafData(1))
+	data, err := SignCheckpointReceipt(signer, proof, accumulator, WithPeakReceipts(carried))
+	require.NoError(t, err)
+	checkpoint, err := DecodeCheckpointReceipt(data)
+	require.NoError(t, err)
+	require.Equal(t, carried, checkpoint.PeakReceipts)
 }
 
 func TestInclusionProofEncoding(t *testing.T) {

@@ -83,7 +83,7 @@ func TestCheckpointReceiptRoundTrip(t *testing.T) {
 	// SignCheckpointReceipt would produce for this proof.
 	protected, err := canonicalReceiptCBOR.Marshal(map[int64]any{
 		checkpointLabelAlg:       int64(-65799),
-		checkpointLabelVDS:       CheckpointVDSConsistency,
+		checkpointLabelVDS:       VDSMMRProfile,
 		CheckpointLabelTreeSize2: proof.TreeSize2,
 	})
 	require.NoError(t, err)

@@ -22,7 +22,9 @@ var ErrVerifierRequired = errors.New("a COSE verifier is required to verify a ch
 // boundaries and still verify.
 const nodeWidth = sha256.Size
 
-// checkProtectedHeader requires the receipt's protected header to carry a
+// checkProtectedHeader walks the receipt's protected header (ADR-0072 D6, and
+// D7's vds, with fromTrustedState as parseProtectedHeader takes it) and
+// requires it to carry a
 // COSE algorithm (label 1) that decodes as a CBOR integer, and a tree-size-2
 // (ADR-0066) equal to the size the receipt's last consistency proof declares
 // and to a complete mmr size. The contract's header walk rejects a header
@@ -38,18 +40,23 @@ const nodeWidth = sha256.Size
 // size compared is the last proof's: an intermediate step is reached from
 // trusted state by the fold, and a receipt whose signed size named an
 // intermediate step would leave the final accumulator unsigned (ADR-0066 D2).
-func checkProtectedHeader(receipt *CheckpointReceipt) (size uint64, alg int64, err error) {
+func checkProtectedHeader(receipt *CheckpointReceipt, fromTrustedState bool) (size uint64, alg int64, err error) {
 	if len(receipt.Proofs) == 0 {
 		return 0, 0, ErrProofChainEmpty
 	}
-	alg, err = ProtectedHeaderAlgorithm(receipt.ProtectedHeader)
+	header, err := parseProtectedHeader(receipt.ProtectedHeader, fromTrustedState)
 	if err != nil {
 		return 0, 0, err
 	}
-	signed, err := ProtectedHeaderTreeSize(receipt.ProtectedHeader)
-	if err != nil {
-		return 0, 0, err
+	if !header.hasAlg {
+		return 0, 0, fmt.Errorf("%w: protected header has no algorithm (label %d)",
+			ErrProtectedHeaderInvalid, checkpointLabelAlg)
 	}
+	alg = header.alg
+	if !header.hasTreeSize2 {
+		return 0, 0, fmt.Errorf("%w: label %d", ErrSignedSizeMissing, CheckpointLabelTreeSize2)
+	}
+	signed := header.treeSize2
 	size = receipt.Proofs[len(receipt.Proofs)-1].TreeSize2
 	if signed != size {
 		return 0, 0, fmt.Errorf(
@@ -131,28 +138,32 @@ func verifyReceiptSignature(
 	receipt *CheckpointReceipt, alg int64, size uint64, accumulator [][]byte,
 	verifier cose.Verifier,
 ) error {
+	return verifySignatureOver(
+		receipt.ProtectedHeader, receipt.Signature, alg, DetachedPayload(accumulator), verifier,
+		fmt.Sprintf("checkpoint receipt for sealed size %d", size))
+}
+
+// verifySignatureOver checks signature over the COSE Sig_structure of
+// protected and the detached payload.
+func verifySignatureOver(
+	protected, signature []byte, alg int64, payload []byte, verifier cose.Verifier, what string,
+) error {
 	// The contract's P-256 verifier rejects a high-s signature; go-cose's does
-	// not. Reject it here so no checkpoint verifies off-chain that the chain
+	// not. Reject it here so no receipt verifies off-chain that the chain
 	// refuses. The sealer normalises to low-s (normalizeSignatureLowS), so no
-	// genuine checkpoint is affected. alg is already known to be a CBOR
-	// integer (checkProtectedHeader ran first), so unlike before this guard
+	// genuine receipt is affected. alg is already known to be a CBOR
+	// integer (the header walk ran first), so unlike before this guard
 	// is never silently skipped for a header whose algorithm could not be
 	// read.
-	if alg == int64(cose.AlgorithmES256) && len(receipt.Signature) == 64 {
-		s := new(big.Int).SetBytes(receipt.Signature[32:])
+	if alg == int64(cose.AlgorithmES256) && len(signature) == 64 {
+		s := new(big.Int).SetBytes(signature[32:])
 		if s.Cmp(p256HalfOrder) > 0 {
-			return fmt.Errorf("%w: checkpoint receipt for sealed size %d: high-s signature",
-				ErrSealVerifyFailed, size)
+			return fmt.Errorf("%w: %s: high-s signature: %w",
+				ErrSealVerifyFailed, what, ErrSignatureMalleable)
 		}
 	}
-	err := verifier.Verify(
-		SigStructure(receipt.ProtectedHeader, DetachedPayload(accumulator)),
-		receipt.Signature,
-	)
-	if err != nil {
-		return fmt.Errorf(
-			"%w: checkpoint receipt for sealed size %d: %v",
-			ErrSealVerifyFailed, size, err)
+	if err := verifier.Verify(SigStructure(protected, payload), signature); err != nil {
+		return fmt.Errorf("%w: %s: %v", ErrSealVerifyFailed, what, err)
 	}
 	return nil
 }
@@ -178,7 +189,7 @@ func VerifyCheckpointReceipt(
 	if verifier == nil {
 		return nil, ErrVerifierRequired
 	}
-	size, alg, err := checkProtectedHeader(receipt)
+	size, alg, err := checkProtectedHeader(receipt, true)
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +235,10 @@ func VerifyCheckpointReceiptFromState(
 	if verifier == nil {
 		return nil, ErrVerifierRequired
 	}
-	size, alg, err := checkProtectedHeader(receipt)
+	// From the empty tree there is no trusted state to compare with, so a vds
+	// other than the profile's is unsupported rather than a mismatch
+	// (ADR-0072 D7).
+	size, alg, err := checkProtectedHeader(receipt, trustedSize != 0)
 	if err != nil {
 		return nil, err
 	}

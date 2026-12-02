@@ -119,7 +119,7 @@ func SignCheckpointReceiptChain(
 
 	protected, err := canonicalReceiptCBOR.Marshal(map[int64]any{
 		checkpointLabelAlg:       int64(signer.Algorithm()),
-		checkpointLabelVDS:       CheckpointVDSConsistency,
+		checkpointLabelVDS:       VDSMMRProfile,
 		CheckpointLabelTreeSize2: proofs[len(proofs)-1].TreeSize2,
 	})
 	if err != nil {
@@ -185,7 +185,7 @@ func SignCheckpointReceiptChain(
 func SignPeakReceipts(signer cose.Signer, kid []byte, accumulator [][]byte) ([][]byte, error) {
 	headers := map[int64]any{
 		checkpointLabelAlg: int64(signer.Algorithm()),
-		checkpointLabelVDS: CheckpointVDSConsistency,
+		checkpointLabelVDS: VDSMMRProfile,
 	}
 	if len(kid) > 0 {
 		headers[int64(cose.HeaderLabelKeyID)] = kid
@@ -217,7 +217,7 @@ func SignPeakReceipts(signer cose.Signer, kid []byte, accumulator [][]byte) ([][
 // ADR-0072 D6 first, so a header the profile refuses has no algorithm. Useful
 // for consumers selecting a verification path.
 func ProtectedHeaderAlgorithm(protectedHeader []byte) (int64, error) {
-	h, err := parseProtectedHeader(protectedHeader, vdsIgnored)
+	h, err := readProtectedHeaderLabels(protectedHeader)
 	if err != nil {
 		return 0, err
 	}
@@ -235,7 +235,7 @@ func ProtectedHeaderAlgorithm(protectedHeader []byte) (int64, error) {
 // ErrProtectedHeaderInvalid when the header is not deterministic CBOR under
 // ADR-0072 D6 or the value is not an unsigned integer.
 func ProtectedHeaderTreeSize(protectedHeader []byte) (uint64, error) {
-	h, err := parseProtectedHeader(protectedHeader, vdsIgnored)
+	h, err := readProtectedHeaderLabels(protectedHeader)
 	if err != nil {
 		return 0, err
 	}

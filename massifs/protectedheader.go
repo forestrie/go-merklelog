@@ -65,22 +65,6 @@ func fault(reason, detail string, args ...any) *headerFault {
 	return &headerFault{reason: reason, detail: fmt.Sprintf(detail, args...)}
 }
 
-// vdsPolicy says how the walker treats vds.
-type vdsPolicy int
-
-const (
-	// vdsIgnored reads the header without a vds rule, for the readers that
-	// only want a label (ProtectedHeaderAlgorithm, ProtectedHeaderTreeSize).
-	vdsIgnored vdsPolicy = iota
-	// vdsSupported requires a supported value, for a verifier with no
-	// trusted state to compare with: an inclusion verifier, or a consistency
-	// verifier starting from the empty tree (D7).
-	vdsSupported
-	// vdsTrusted requires the trusted value, for a consistency verifier
-	// starting from state it already trusts (D7).
-	vdsTrusted
-)
-
 // protectedHeader is what the walker reads of a receipt's protected header.
 type protectedHeader struct {
 	alg          int64
@@ -89,32 +73,54 @@ type protectedHeader struct {
 	hasTreeSize2 bool
 }
 
-// parseProtectedHeader walks raw, the whole protected byte string of a
-// receipt, under D6 and D7. The order of its verdicts is: the walk, then vds,
-// then crit, then the labels it reads. A header that is empty reads as an
-// empty map.
-func parseProtectedHeader(raw []byte, policy vdsPolicy) (protectedHeader, error) {
-	var h protectedHeader
+// parseProtectedHeader is how a verifier reads a receipt's protected header,
+// raw: it walks it under D6, requires the profile's vds under D7, then checks
+// crit and reads the labels, in that order of verdicts. fromTrustedState says
+// whether the verifier compares with state it already trusts; it picks the
+// reason for a different vds (see checkVDS). A header that is empty reads as
+// an empty map, and so has no vds.
+func parseProtectedHeader(raw []byte, fromTrustedState bool) (protectedHeader, error) {
+	labels, err := walkProtectedHeader(raw)
+	if err != nil {
+		return protectedHeader{}, err
+	}
+	if err := checkVDS(labels[string(labelVDS)], fromTrustedState); err != nil {
+		return protectedHeader{}, err
+	}
+	return readProtectedHeader(labels)
+}
+
+// readProtectedHeaderLabels is parseProtectedHeader without the vds check, for
+// the readers that only want a label (ProtectedHeaderAlgorithm,
+// ProtectedHeaderTreeSize). The header must still pass the D6 walk and crit.
+func readProtectedHeaderLabels(raw []byte) (protectedHeader, error) {
+	labels, err := walkProtectedHeader(raw)
+	if err != nil {
+		return protectedHeader{}, err
+	}
+	return readProtectedHeader(labels)
+}
+
+// walkProtectedHeader walks raw under D6 and returns its labels, keyed by
+// their encodings, with their encoded values.
+func walkProtectedHeader(raw []byte) (map[string][]byte, error) {
 	if len(raw) == 0 {
-		if policy != vdsIgnored {
-			return h, fault("vds_unsupported", "no vds")
-		}
-		return h, nil
+		return map[string][]byte{}, nil
 	}
 	w := &headerWalker{b: raw}
 	labels, err := w.walkMap()
 	if err != nil {
-		return h, err
+		return nil, err
 	}
 	if w.pos != len(raw) {
-		return h, fault("trailing_bytes", "%d bytes after the map", len(raw)-w.pos)
+		return nil, fault("trailing_bytes", "%d bytes after the map", len(raw)-w.pos)
 	}
+	return labels, nil
+}
 
-	if policy != vdsIgnored {
-		if err := checkVDS(labels[string(labelVDS)], policy); err != nil {
-			return h, err
-		}
-	}
+// readProtectedHeader checks crit (D6.4) and reads the labels the package uses.
+func readProtectedHeader(labels map[string][]byte) (protectedHeader, error) {
+	var h protectedHeader
 	if crit, ok := labels[string(labelCrit)]; ok {
 		if err := checkCrit(crit, labels); err != nil {
 			return h, err
@@ -148,27 +154,29 @@ var (
 // implementedLabels are the labels a receipt's crit may list (D6.4).
 var implementedLabels = [][]byte{labelAlg, labelVDS, labelTreeSize2}
 
-// checkVDS applies D7 to the encoded value of label 395, nil when absent.
-func checkVDS(v []byte, policy vdsPolicy) error {
+// checkVDS applies D7 to the encoded value of label 395, nil when absent. The
+// profile has one vds, VDSMMRProfile, so it is the only value accepted. D7
+// names two refusals for a different unsigned integer, of any size:
+// vds_mismatch for a verifier comparing with state it already trusts
+// (fromTrustedState), vds_unsupported for one with none. An absent vds, or
+// one that is not an unsigned integer (a negative, a float, a tagged 3), is
+// vds_unsupported either way (spec section 1.3).
+func checkVDS(v []byte, fromTrustedState bool) error {
 	if v == nil {
 		return fault("vds_unsupported", "vds is absent")
 	}
-	// An unsigned integer other than the supported value, of any size: a
-	// mismatch against trusted state, unsupported otherwise. Anything that is
-	// not an unsigned integer (a negative, a float, a tagged 3) is
-	// unsupported either way (spec section 1.3).
 	w := &headerWalker{b: v}
 	h, f := w.readHead()
 	if f != nil || w.pos != len(v) || h.major != 0 {
 		return fault("vds_unsupported", "vds is not an unsigned integer")
 	}
-	if h.arg == uint64(CheckpointVDSConsistency) {
+	if h.arg == uint64(VDSMMRProfile) {
 		return nil
 	}
-	if policy == vdsTrusted {
-		return fault("vds_mismatch", "vds is not the trusted value %d", CheckpointVDSConsistency)
+	if fromTrustedState {
+		return fault("vds_mismatch", "vds is not the trusted value %d", VDSMMRProfile)
 	}
-	return fault("vds_unsupported", "vds is not a supported value")
+	return fault("vds_unsupported", "vds is not the supported value %d", VDSMMRProfile)
 }
 
 // checkCrit applies D6.4 to the encoded value of label 2: a non-empty array

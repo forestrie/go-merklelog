@@ -143,7 +143,7 @@ func TestSignCheckpointReceiptProtectedHeaderExactBytes(t *testing.T) {
 func TestProtectedHeaderTreeSizeErrorsWithoutLabel(t *testing.T) {
 	protected, err := canonicalReceiptCBOR.Marshal(map[int64]any{
 		checkpointLabelAlg: int64(-7),
-		checkpointLabelVDS: CheckpointVDSConsistency,
+		checkpointLabelVDS: VDSMMRProfile,
 	})
 	require.NoError(t, err)
 
@@ -238,10 +238,10 @@ func TestReceiptEncoderOrdersMapKeysBytewise(t *testing.T) {
 
 	// The decoder's re-encode check accepts the bytewise form and rejects
 	// the length-first form.
-	_, err = parseProtectedHeader(got, vdsIgnored)
+	_, err = readProtectedHeaderLabels(got)
 	require.NoError(t, err)
 	lengthFirst, err := hex.DecodeString("a22001181802")
 	require.NoError(t, err)
-	_, err = parseProtectedHeader(lengthFirst, vdsIgnored)
+	_, err = readProtectedHeaderLabels(lengthFirst)
 	require.ErrorIs(t, err, ErrProtectedHeaderInvalid)
 }

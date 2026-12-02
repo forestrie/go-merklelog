@@ -22,8 +22,9 @@ var ErrVerifierRequired = errors.New("a COSE verifier is required to verify a ch
 // boundaries and still verify.
 const nodeWidth = sha256.Size
 
-// checkProtectedHeader walks the receipt's protected header (ADR-0072 D6, with
-// vds under policy, D7) and requires it to carry a
+// checkProtectedHeader walks the receipt's protected header (ADR-0072 D6, and
+// D7's vds, with fromTrustedState as parseProtectedHeader takes it) and
+// requires it to carry a
 // COSE algorithm (label 1) that decodes as a CBOR integer, and a tree-size-2
 // (ADR-0066) equal to the size the receipt's last consistency proof declares
 // and to a complete mmr size. The contract's header walk rejects a header
@@ -39,11 +40,11 @@ const nodeWidth = sha256.Size
 // size compared is the last proof's: an intermediate step is reached from
 // trusted state by the fold, and a receipt whose signed size named an
 // intermediate step would leave the final accumulator unsigned (ADR-0066 D2).
-func checkProtectedHeader(receipt *CheckpointReceipt, policy vdsPolicy) (size uint64, alg int64, err error) {
+func checkProtectedHeader(receipt *CheckpointReceipt, fromTrustedState bool) (size uint64, alg int64, err error) {
 	if len(receipt.Proofs) == 0 {
 		return 0, 0, ErrProofChainEmpty
 	}
-	header, err := parseProtectedHeader(receipt.ProtectedHeader, policy)
+	header, err := parseProtectedHeader(receipt.ProtectedHeader, fromTrustedState)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -188,7 +189,7 @@ func VerifyCheckpointReceipt(
 	if verifier == nil {
 		return nil, ErrVerifierRequired
 	}
-	size, alg, err := checkProtectedHeader(receipt, vdsTrusted)
+	size, alg, err := checkProtectedHeader(receipt, true)
 	if err != nil {
 		return nil, err
 	}
@@ -234,13 +235,10 @@ func VerifyCheckpointReceiptFromState(
 	if verifier == nil {
 		return nil, ErrVerifierRequired
 	}
-	// With no state to compare with, the header's vds must be a supported
-	// value and is thereafter the trusted one (ADR-0072 D7).
-	policy := vdsTrusted
-	if trustedSize == 0 {
-		policy = vdsSupported
-	}
-	size, alg, err := checkProtectedHeader(receipt, policy)
+	// From the empty tree there is no trusted state to compare with, so a vds
+	// other than the profile's is unsupported rather than a mismatch
+	// (ADR-0072 D7).
+	size, alg, err := checkProtectedHeader(receipt, trustedSize != 0)
 	if err != nil {
 		return nil, err
 	}

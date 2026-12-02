@@ -25,9 +25,11 @@ import (
 //
 // draft-bryce COSE Receipts MMR profile labels:
 const (
-	// CheckpointVDSConsistency is the verifiable-data-structure algorithm
-	// identifier for the MMR consistency profile (protected header label 395).
-	CheckpointVDSConsistency int64 = 3
+	// VDSMMRProfile is the verifiable-data-structure identifier of the MMR
+	// profile (protected header label 395), which every receipt of inclusion
+	// and of consistency carries (ADR-0072 D7). It is the only vds this
+	// package implements; the draft requests 3 from IANA (TBD_1).
+	VDSMMRProfile int64 = 3
 	// checkpointLabelAlg is the COSE protected-header algorithm label.
 	checkpointLabelAlg int64 = 1
 	// checkpointLabelVDS is the protected-header verifiable-data-structure

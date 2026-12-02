@@ -221,7 +221,7 @@ func TestKAT39ConsistencyNegatives(t *testing.T) {
 func TestKAT39ProtectedHeaders(t *testing.T) {
 	f := kat39Load(t)
 	for _, row := range f.ProtectedHeaders {
-		h, err := parseProtectedHeader(kat39Bytes(t, row.Hex), vdsTrusted)
+		h, err := parseProtectedHeader(kat39Bytes(t, row.Hex), true)
 		switch row.Expect.Result {
 		case "accept":
 			if err != nil || !h.hasTreeSize2 || h.treeSize2 != row.Expect.TreeSize {
@@ -249,7 +249,7 @@ func TestKAT39ProtectedHeaders(t *testing.T) {
 // An unsigned vds at the edges of the integer range is still an unsigned
 // integer: under trusted state it is vds_mismatch, and with no trusted state
 // vds_unsupported. A negative vds is not an unsigned integer, so spec section
-// 1.3 makes it vds_unsupported under either policy. (KAT-39's header_verdicts
+// 1.3 makes it vds_unsupported either way. (KAT-39's header_verdicts
 // convention says a negative is vds_mismatch; the spec text wins.)
 func TestProtectedHeaderVDSAtTheIntegerEdges(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -262,11 +262,11 @@ func TestProtectedHeaderVDSAtTheIntegerEdges(t *testing.T) {
 		"a negative vds below MinInt64": {[]byte{0x3b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, "vds_unsupported"},
 	} {
 		raw := append([]byte{0xa1, 0x19, 0x01, 0x8b}, tc.vds...)
-		for policy, reason := range map[vdsPolicy]string{
-			vdsTrusted:   tc.trusted,
-			vdsSupported: "vds_unsupported",
+		for fromTrustedState, reason := range map[bool]string{
+			true:  tc.trusted,
+			false: "vds_unsupported",
 		} {
-			_, err := parseProtectedHeader(raw, policy)
+			_, err := parseProtectedHeader(raw, fromTrustedState)
 			var fault *headerFault
 			if !errors.As(err, &fault) {
 				t.Errorf("%s: want a header fault, got %v", name, err)

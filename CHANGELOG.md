@@ -111,10 +111,14 @@ entries note the affected module.
   D6, D7), for inclusion and consistency receipts. It replaces the
   allowlist of value types: unread labels of any type are skipped with deep
   checks and a nesting limit of 16, labels are integers or text strings,
-  `crit` is honoured, and `vds` is required and compared
-  (`ErrVDSUnsupported`, `ErrVDSMismatch`; from the empty tree the header's
-  value must be a supported one). `ProtectedHeaderAlgorithm` and
-  `ProtectedHeaderTreeSize` walk the header the same way.
+  `crit` is honoured, and `vds` must be the profile's one value, 3
+  (`ErrVDSUnsupported`; `ErrVDSMismatch` for another value when verifying
+  from trusted state). `ProtectedHeaderAlgorithm` and
+  `ProtectedHeaderTreeSize` walk the header the same way, without the vds
+  check.
+- **massifs:** `CheckpointVDSConsistency` is renamed `VDSMMRProfile`:
+  receipts of inclusion and of consistency both carry it, and it is the
+  only vds the package implements.
 
 ### Added
 

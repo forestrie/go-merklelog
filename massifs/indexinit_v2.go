@@ -11,7 +11,7 @@ import (
 //
 // It is safe to call this only when creating a new massif, where the index region is zero-filled.
 func (mc *MassifContext) initIndexV2() error {
-	if mc.Start.Version != MassifCurrentVersion {
+	if !mc.hasV2Index() {
 		return nil
 	}
 

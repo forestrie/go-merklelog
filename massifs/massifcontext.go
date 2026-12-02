@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
-	"hash"
 	"maps"
 
 	"github.com/forestrie/go-merklelog/massifs/snowflakeid"
@@ -107,6 +106,13 @@ func (mc *MassifContext) CreatePeakStackMap() error {
 }
 
 func (mc *MassifContext) StartNextMassif() error {
+	// The successor is stamped with the current version, so a head of any
+	// other version would put two leaf formulas in one log (ADR-0072 D8).
+	if mc.Start.Version != MassifCurrentVersion {
+		return fmt.Errorf("%w: massif version %d, need %d",
+			ErrMassifVersionAppend, mc.Start.Version, MassifCurrentVersion)
+	}
+
 	// re-create Start for the new blob
 
 	var err error
@@ -311,9 +317,17 @@ func (mc *MassifContext) peakStackIndex(i uint64) (int, error) {
 	return next, nil
 }
 
-// Append adds the leaf value to the log and returns the MMR index of the _next_ node
-// This method satisfies the Append method of the MMR NodeAdder interface
-func (mc *MassifContext) Append(value []byte) (uint64, error) {
+// massifNodes adapts a MassifContext to mmr.NodeAppender. It is unexported so
+// that the only way to add a leaf to a massif is AddIndexedEntry, which gates
+// the version and binds the leaf to its index.
+type massifNodes struct{ mc *MassifContext }
+
+func (n massifNodes) Get(i uint64) ([]byte, error) { return n.mc.Get(i) }
+
+// Append adds the node value to the log and returns the MMR index of the _next_ node
+// This method satisfies the Append method of the MMR NodeAppender interface
+func (n massifNodes) Append(value []byte) (uint64, error) {
+	mc := n.mc
 	if len(value) != ValueBytes {
 		return 0, ErrLogValueBadSize
 	}
@@ -331,19 +345,46 @@ func (mc *MassifContext) Append(value []byte) (uint64, error) {
 	return mc.RangeCount(), nil
 }
 
-// AddIndexedEntry adds a hashed leaf value to the log.
+// AddIndexedEntry appends one log entry to the MMR, binding its leaf to the
+// index it lands at (protocol ADR-0072 D1, D3).
+//
+// The leaf is mmr.LeafValue(i, tsLeafData, entryDigest), where i is derived
+// here from the massif context, so a caller can neither supply a precomputed
+// leaf nor a stale index. Every call recomputes i: after ErrMassifFull the
+// caller commits the full massif, calls InitAppendContext (which calls
+// StartNextMassif and rebuilds the peak stack the new massif needs) and
+// calls again, and the leaf is bound to its index in the next massif. A
+// failed batch that is redelivered lands at new indices and is bound to those.
+//
+// tsLeafData must be 0x01 followed by the 8 byte idtimestamp, the only form a
+// Forestrie leaf takes (ADR-0072 D1); any other shape is refused with
+// ErrTsLeafDataUnsupported, so no leaf is written that a receipt cannot
+// reproduce. entryDigest must be 32 bytes.
+//
+// It refuses a massif of any version other than MassifCurrentVersion
+// (ErrMassifVersionAppend): -01 leaves never join a -00 massif, and there is
+// no migration (ADR-0072 D8).
+//
 // On error, the current data buffer should be discarded entirely (not written
 // back to storage).
 //
 // IMPORTANT:
 //   - The caller is responsible for updating the corresponding v2 index data
-//     (Urkle + Bloom) after a successful append. Use `mc.IndexLeaf(...)` or the
-//     more granular `InsertUrkleMonotone(...)` / `UpdateBloomFilters(...)`.
+//     (Urkle + Bloom) after a successful append. Use `mc.AddEntry(...)`, or
+//     `mc.IndexLeaf(...)`, or the more granular `InsertUrkleMonotone(...)` /
+//     `UpdateBloomFilters(...)`.
 //   - If the caller wants the massif start record updated with the last id
 //     timestamp, they must call `mc.SetLastIDTimestamp(...)` after a successful
 //     append.
-func (mc *MassifContext) AddIndexedEntry(value []byte) (uint64, error) {
-	if len(value) != ValueBytes {
+func (mc *MassifContext) AddIndexedEntry(tsLeafData, entryDigest []byte) (uint64, error) {
+	if mc.Start.Version != MassifCurrentVersion {
+		return 0, fmt.Errorf("%w: massif version %d, need %d",
+			ErrMassifVersionAppend, mc.Start.Version, MassifCurrentVersion)
+	}
+	if len(tsLeafData) != 9 || tsLeafData[0] != 0x01 {
+		return 0, fmt.Errorf("%w: %d bytes", ErrTsLeafDataUnsupported, len(tsLeafData))
+	}
+	if len(entryDigest) != ValueBytes {
 		return 0, ErrLogValueBadSize
 	}
 	count := mc.Count()
@@ -351,6 +392,12 @@ func (mc *MassifContext) AddIndexedEntry(value []byte) (uint64, error) {
 
 	if mc.Start.FirstIndex+count > iLast {
 		return 0, ErrMassifFull
+	}
+
+	// The next leaf lands at the current end of the log.
+	leaf, err := mmr.LeafValue(mc.RangeCount(), tsLeafData, entryDigest)
+	if err != nil {
+		return 0, err
 	}
 
 	// If we are about to add the last leaf, initialize the index into the peak
@@ -361,20 +408,22 @@ func (mc *MassifContext) AddIndexedEntry(value []byte) (uint64, error) {
 	}
 
 	// Returns the new MMR size if the new leaf is added successfully
-	return mmr.AddHashedLeaf(mc, sha256.New(), value)
+	return mmr.AddHashedLeaf(massifNodes{mc}, sha256.New(), leaf)
 }
 
-// AddHashedLeaf adds the leaf value and corresponding v2 index data (Urkle + Bloom)
-// to the log. On error, the current data buffer should be discarded entirely
-// (not written back to storage).
+// AddEntry appends a log entry and its v2 index data (Urkle + Bloom) to the
+// log. On error, the current data buffer should be discarded entirely (not
+// written back to storage).
 //
-// NOTE: This legacy convenience method is preserved but reimplemented in terms
-// of `AddIndexedEntry` + the v2 index update methods.
+// The MMR leaf is built from tsLeafData and entryDigest at the index it lands
+// at; see AddIndexedEntry. tsLeafData must be 0x01 || BE8(idTimestamp), so
+// that the leaf can be rebuilt from the leaf table; anything else is refused
+// with ErrTsLeafDataUnsupported.
 //
-// In v2:
-//   - `idTimestamp` is the Urkle key (strictly increasing).
-//   - `value` MUST be exactly 32 bytes and is appended to the MMR log (hashed leaf),
-//     and also used as the Urkle `valueBytes` (and default Bloom filter 0 element).
+//   - `idTimestamp` is the Urkle key (strictly increasing). The Urkle leaf
+//     table keeps it and the entry-digest for every leaf.
+//   - `entryDigest` MUST be exactly 32 bytes. It is the Urkle `valueBytes` (and
+//     default Bloom filter 0 element).
 //   - `extraBytes0` is forwarded as bloom0 override (`extraData[0]`) and is NOT stored
 //     in the Urkle leaf record.
 //   - Up to 3 auxiliary extra fields are stored in the Urkle leaf record: the last 3
@@ -382,18 +431,21 @@ func (mc *MassifContext) AddIndexedEntry(value []byte) (uint64, error) {
 //   - Bloom filters 1..3 are updated only for stored extras that are exactly 32 bytes.
 //
 // Returns the resulting MMR size if the leaf is added successfully.
-func (mc *MassifContext) AddHashedLeaf(
-	hasher hash.Hash,
+func (mc *MassifContext) AddEntry(
+	tsLeafData []byte,
 	idTimestamp uint64,
 	extraBytes0 []byte,
 	logID []byte,
 	appID []byte,
-	value []byte,
+	entryDigest []byte,
 	extraBytes ...[]byte,
 ) (uint64, error) {
-	_ = hasher // retained for signature compatibility; v2 append path uses sha256 consistently.
-	if len(value) != ValueBytes {
+	if len(entryDigest) != ValueBytes {
 		return 0, ErrLogValueBadSize
+	}
+
+	if len(tsLeafData) != 9 || binary.BigEndian.Uint64(tsLeafData[1:]) != idTimestamp {
+		return 0, fmt.Errorf("%w: does not match idtimestamp %d", ErrTsLeafDataUnsupported, idTimestamp)
 	}
 
 	if err := mc.requireV2Index(); err != nil {
@@ -401,16 +453,17 @@ func (mc *MassifContext) AddHashedLeaf(
 	}
 
 	// Append the MMR leaf first.
-	mmrSize, err := mc.AddIndexedEntry(value)
+	mmrSize, err := mc.AddIndexedEntry(tsLeafData, entryDigest)
 	if err != nil {
 		return 0, err
 	}
+	value := entryDigest
 
 	// Update v2 index structures (Urkle + Bloom).
 	//
-	// The valueBytes parameter is stored directly in the trie leaf record as the content-hash.
-	// This is the content hash (not the MMR leaf hash H(idtimestamp || content-hash)),
-	// enabling direct verification of (idtimestamp, content) pair exclusion.
+	// The valueBytes parameter is stored directly in the trie leaf record as the entry-digest.
+	// This is the entry digest (not the MMR leaf value, which also binds the index),
+	// enabling direct verification of (idtimestamp, entry-digest) pair exclusion.
 	//
 	// We store the last 3 of (logID, appID, extraBytes...) in the Urkle leaf record,
 	// but only attempt to insert 32-byte extras into bloom filters 1..3.
@@ -609,7 +662,7 @@ func (mc MassifContext) IndexStart() uint64 {
 func (mc MassifContext) IndexLen() uint64 {
 	// IndexLen is meaningful only for v2 (Bloom+Urkle) where index sizing is expressed
 	// in terms of leaf capacity N = 2^(h-1).
-	if mc.Start.Version != MassifCurrentVersion {
+	if !mc.hasV2Index() {
 		return 0
 	}
 	if mc.Start.MassifHeight == 0 {
@@ -625,7 +678,7 @@ func (mc MassifContext) IndexSize() uint64 {
 	//
 	// For legacy massif blob formats (v0/v1), the v2 index data region is not present.
 	// We return 0 so that log offsets are computed correctly for read/verify-only support.
-	if mc.Start.Version != MassifCurrentVersion {
+	if !mc.hasV2Index() {
 		return 0
 	}
 	//
@@ -652,14 +705,11 @@ func (mc MassifContext) PeakStackStart() uint64 {
 }
 
 func (mc MassifContext) LogStart() uint64 {
-	switch mc.Start.Version {
-	case 1:
-		fallthrough
-	case 2:
+	// Version 1 and later reserve the fixed peak stack allocation.
+	if mc.Start.Version >= 1 {
 		return mc.IndexEnd() + ValueBytes*MaxMMRHeight
-	default:
-		return mc.IndexEnd() + ValueBytes*mc.Start.PeakStackLen
 	}
+	return mc.IndexEnd() + ValueBytes*mc.Start.PeakStackLen
 }
 
 func (mc MassifContext) GetLastValue() []byte {

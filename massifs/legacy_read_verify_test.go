@@ -120,7 +120,7 @@ func buildLegacyBlobMassif0(t *testing.T, blobVersion uint16, massifHeight uint8
 	// Add a few leaves (avoid needing ancestor stack by not filling the massif).
 	for i := 0; i < leafCount; i++ {
 		leafHash := sha256.Sum256([]byte(fmt.Sprintf("legacy-leaf-%d", i)))
-		_, err := mc.AddIndexedEntry(leafHash[:])
+		_, err := mmr.AddHashedLeaf(massifNodes{&mc}, sha256.New(), leafHash[:])
 		require.NoError(t, err)
 	}
 	return mc

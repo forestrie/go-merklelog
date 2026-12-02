@@ -26,6 +26,33 @@ entries note the affected module.
   `PathBagged` field of `ConsistencyProof`. Use `VerifyInclusion` or
   `VerifyInclusionPath` against `PeakHashes`, and `IndexConsistencyProof`.
 
+- **massifs:** a log entry is appended from its ts-leaf-data and
+  entry-digest, never as a precomputed leaf. The MMR leaf is
+  `mmr.LeafValue` at the index the entry lands at, derived from the massif
+  context on every call, so a caller retrying after `ErrMassifFull` gets a
+  leaf bound to the next massif's index. Changed exported signatures:
+  `(*MassifContext).AddIndexedEntry(value)` becomes
+  `AddIndexedEntry(tsLeafData, entryDigest)`, and
+  `(*MassifContext).AddHashedLeaf(hasher, idTimestamp, extraBytes0, logID,
+  appID, value, extraBytes...)` is renamed and becomes
+  `AddEntry(tsLeafData, idTimestamp, extraBytes0, logID, appID,
+  entryDigest, extraBytes...)`. The Urkle leaf table still keeps each
+  leaf's idtimestamp and entry-digest. `(*MassifContext).Append` is
+  removed, so `mmr.AddHashedLeaf` can no longer add a precomputed leaf to a
+  massif. `AddIndexedEntry` and `AddEntry` refuse ts-leaf-data that is not
+  `0x01` followed by the 8 byte idtimestamp (`ErrTsLeafDataUnsupported`),
+  and `AddEntry` refuses ts-leaf-data that disagrees with its idTimestamp.
+  `IndexLeaf` and `InsertUrkleMonotone` refuse a leaf table row that does
+  not rebuild the last appended leaf (`ErrLeafTableRowMismatch`), so `AddIndexedEntry` followed by
+  `IndexLeaf` cannot write a leaf its table cannot reproduce.
+
+- **massifs:** `MassifCurrentVersion` is 3, marking -01 leaves. Version 3
+  has the version 2 layout (`MassifVersionV2`), and every layout check
+  accepts both, so v2 massifs stay readable. Appending to a massif of any
+  version other than 3 fails with `ErrMassifVersionAppend`, from
+  `GetAppendContext` and from `AddIndexedEntry`; there is no migration, a
+  -01 log starts on fresh storage.
+
 - **massifs:** the receipt encoder orders map keys bytewise (RFC 8949
   section 4.2.1, core deterministic), not length first, and the decoders'
   re-encode check requires that order. A map whose keys differ in length,

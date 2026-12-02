@@ -79,7 +79,8 @@ func TestSignCheckpointReceiptEmitsLowSSignatures(t *testing.T) {
 	halfN := new(big.Int).Rsh(elliptic.P256().Params().N, 1)
 	// 32 independent signatures: all-low-s by chance is ~2^-32.
 	for range 32 {
-		data, err := SignCheckpointReceipt(signer, proof, accumulator, WithPeakReceipts(nil))
+		data, err := SignCheckpointReceipt(signer, proof, accumulator, WithPeakReceipts(
+			sealPeakReceipts(t, signer, nil, sizes[2], accumulator, NewTsLeafData(1))))
 		require.NoError(t, err)
 		r, err := DecodeCheckpointReceipt(data)
 		require.NoError(t, err)
@@ -142,7 +143,7 @@ func TestSignCheckpointReceiptProtectedHeaderExactBytes(t *testing.T) {
 func TestProtectedHeaderTreeSizeErrorsWithoutLabel(t *testing.T) {
 	protected, err := canonicalReceiptCBOR.Marshal(map[int64]any{
 		checkpointLabelAlg: int64(-7),
-		checkpointLabelVDS: CheckpointVDSConsistency,
+		checkpointLabelVDS: VDSMMRProfile,
 	})
 	require.NoError(t, err)
 
@@ -237,10 +238,10 @@ func TestReceiptEncoderOrdersMapKeysBytewise(t *testing.T) {
 
 	// The decoder's re-encode check accepts the bytewise form and rejects
 	// the length-first form.
-	_, err = decodeProtectedHeader(got)
+	_, err = readProtectedHeaderLabels(got)
 	require.NoError(t, err)
 	lengthFirst, err := hex.DecodeString("a22001181802")
 	require.NoError(t, err)
-	_, err = decodeProtectedHeader(lengthFirst)
+	_, err = readProtectedHeaderLabels(lengthFirst)
 	require.ErrorIs(t, err, ErrProtectedHeaderInvalid)
 }

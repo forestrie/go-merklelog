@@ -3,10 +3,8 @@ package massifs
 // Consumes the cross-language checkpoint-receipt KAT (forestrie/protocol
 // vectors/fixtures/checkpoint-receipt-kat39.json). The copy under testdata/
 // must match the protocol repository's pinned sum; every row must pass,
-// except the length-first key-order row, overridden to the -01 verdict in
-// TestKAT39ProtectedHeaders until FOR-746 imports the -01 copy. A
-// row this package cannot pass is a defect here or in the rule, never a
-// reason to edit the copy.
+// A row this package cannot pass is a defect here or in the rule, never a
+// reason to edit the copy. The copy is protocol commit ecc8a1d's -01 file.
 
 import (
 	"crypto/ecdsa"
@@ -23,7 +21,7 @@ import (
 	"github.com/veraison/go-cose"
 )
 
-const kat39VectorsSHA256 = "fb6bbde735537cfc97f83c52cfc4c609b4d1ed1474157910d7be0814456102c8"
+const kat39VectorsSHA256 = "15349461481d2318e8a8c2f8200cdeca99a0fcac14da3a66af9a36b636bda31e"
 
 type kat39Expect struct {
 	Result   string `json:"result"`
@@ -217,32 +215,63 @@ func TestKAT39ConsistencyNegatives(t *testing.T) {
 	}
 }
 
+// TestKAT39ProtectedHeaders runs every protected_headers row through the one
+// header walker, the way a consistency verifier holding trusted state does
+// (vds compared with the trusted 3), and checks each reject's reason.
 func TestKAT39ProtectedHeaders(t *testing.T) {
 	f := kat39Load(t)
 	for _, row := range f.ProtectedHeaders {
-		// The pinned copy predates ADR-0072 D6: its length-first row
-		// expects accept under the superseded ADR-0068 order. The decoder
-		// is bytewise now (FOR-576), so the same bytes are rejected, which
-		// is the -01 verdict. Override that one row; the other key-order
-		// row (reject/two-unread-labels-bytewise-order) is neither order
-		// and stays rejected as pinned. FOR-746 imports the -01 vectors.
-		expect := row.Expect
-		if row.Name == "skip/two-unread-labels-length-first-order" {
-			expect = kat39Expect{Result: "reject", Reason: "key_order"}
-		}
-		size, err := ProtectedHeaderTreeSize(kat39Bytes(t, row.Hex))
-		switch expect.Result {
+		h, err := parseProtectedHeader(kat39Bytes(t, row.Hex), true)
+		switch row.Expect.Result {
 		case "accept":
-			if err != nil || size != expect.TreeSize {
-				t.Errorf("%s: want size %d, got %d, err %v", row.Name, expect.TreeSize, size, err)
+			if err != nil || !h.hasTreeSize2 || h.treeSize2 != row.Expect.TreeSize {
+				t.Errorf("%s: want size %d, got %d (present %v), err %v",
+					row.Name, row.Expect.TreeSize, h.treeSize2, h.hasTreeSize2, err)
 			}
 		case "absent":
-			if !errors.Is(err, ErrSignedSizeMissing) {
-				t.Errorf("%s: want ErrSignedSizeMissing, got %v", row.Name, err)
+			if err != nil || h.hasTreeSize2 {
+				t.Errorf("%s: want no tree-size-2, got %d, err %v", row.Name, h.treeSize2, err)
 			}
 		case "reject":
-			if err == nil || errors.Is(err, ErrSignedSizeMissing) {
-				t.Errorf("%s (%s): want rejection, got size %d err %v", row.Name, expect.Reason, size, err)
+			var fault *headerFault
+			if !errors.As(err, &fault) {
+				t.Errorf("%s (%s): want a header fault, got %v", row.Name, row.Expect.Reason, err)
+			} else if fault.reason != row.Expect.Reason {
+				t.Errorf("%s: want reason %s, got %s (%s)",
+					row.Name, row.Expect.Reason, fault.reason, fault.detail)
+			}
+		default:
+			t.Errorf("%s: unknown result %s", row.Name, row.Expect.Result)
+		}
+	}
+}
+
+// An unsigned vds at the edges of the integer range is still an unsigned
+// integer: under trusted state it is vds_mismatch, and with no trusted state
+// vds_unsupported. A negative vds is not an unsigned integer, so spec section
+// 1.3 makes it vds_unsupported either way. (KAT-39's header_verdicts
+// convention says a negative is vds_mismatch; the spec text wins.)
+func TestProtectedHeaderVDSAtTheIntegerEdges(t *testing.T) {
+	for name, tc := range map[string]struct {
+		vds     []byte
+		trusted string
+	}{
+		"an unsigned vds of 2^63":       {[]byte{0x1b, 0x80, 0, 0, 0, 0, 0, 0, 0}, "vds_mismatch"},
+		"an unsigned vds of 2^64-1":     {[]byte{0x1b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, "vds_mismatch"},
+		"a negative vds of -1":          {[]byte{0x20}, "vds_unsupported"},
+		"a negative vds below MinInt64": {[]byte{0x3b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, "vds_unsupported"},
+	} {
+		raw := append([]byte{0xa1, 0x19, 0x01, 0x8b}, tc.vds...)
+		for fromTrustedState, reason := range map[bool]string{
+			true:  tc.trusted,
+			false: "vds_unsupported",
+		} {
+			_, err := parseProtectedHeader(raw, fromTrustedState)
+			var fault *headerFault
+			if !errors.As(err, &fault) {
+				t.Errorf("%s: want a header fault, got %v", name, err)
+			} else if fault.reason != reason {
+				t.Errorf("%s: want reason %s, got %s", name, reason, fault.reason)
 			}
 		}
 	}
@@ -314,6 +343,8 @@ func TestKAT39ReceiptNegatives(t *testing.T) {
 			"signed_size_missing":  ErrSignedSizeMissing,
 			"signature_invalid":    ErrSealVerifyFailed,
 			"signature_malleable":  ErrSealVerifyFailed,
+			"vds_mismatch":         ErrVDSMismatch,
+			"vds_unsupported":      ErrVDSUnsupported,
 		}[row.Expect.Reason]
 		if want != nil && !errors.Is(err, want) {
 			t.Errorf("%s: want %v, got %v", row.Name, want, err)

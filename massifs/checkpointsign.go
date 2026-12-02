@@ -1,11 +1,9 @@
 package massifs
 
 import (
-	"bytes"
 	"crypto/elliptic"
 	"crypto/rand"
 	"fmt"
-	"math"
 	"math/big"
 
 	"github.com/fxamacker/cbor/v2"
@@ -42,19 +40,20 @@ func normalizeSignatureLowS(alg cose.Algorithm, sig []byte) []byte {
 type CheckpointSignOption func(*checkpointSignOptions)
 
 type checkpointSignOptions struct {
-	peakReceipts bool
-	kid          []byte
+	peakReceipts [][]byte
 	extras       map[int64]cbor.RawMessage
 }
 
-// WithPeakReceipts requests one pre-signed peak inclusion receipt per
-// accumulator peak, carried under the private SealPeakReceiptsLabel in the
-// checkpoint's unprotected header. kid identifies the signing key in each
-// receipt's protected header (label 4); it may be nil. See SignPeakReceipts.
-func WithPeakReceipts(kid []byte) CheckpointSignOption {
+// WithPeakReceipts carries encoded peak receipts, verbatim and in the order
+// given, under the private SealPeakReceiptsLabel in the checkpoint's
+// unprotected header. They ride outside the checkpoint's signature.
+//
+// The issuer composes them (see SignPeakReceipts). ADR-0072 D9 requires one
+// per peak of the accumulator this checkpoint signs, in accumulator order,
+// each a complete receipt of inclusion carrying its peak's empty-path proof.
+func WithPeakReceipts(receipts [][]byte) CheckpointSignOption {
 	return func(o *checkpointSignOptions) {
-		o.peakReceipts = true
-		o.kid = kid
+		o.peakReceipts = receipts
 	}
 }
 
@@ -103,10 +102,9 @@ func SignCheckpointReceipt(
 // verifier takes the origin from state it already trusts. The delegation
 // proof and CWT claims are added by the sealer/consumer layers as needed.
 //
-// With WithPeakReceipts, one additional detached-payload COSE_Sign1 is signed
-// per accumulator peak and carried in the unprotected header, enabling any
-// holder of the checkpoint and replicated log data to mint inclusion receipts
-// without the signing key.
+// With WithPeakReceipts, the issuer's peak receipts ride in the unprotected
+// header, enabling any holder of the checkpoint and replicated log data to
+// mint inclusion receipts without the signing key (see NewReceipt).
 func SignCheckpointReceiptChain(
 	signer cose.Signer, proofs []ConsistencyProof, accumulator [][]byte,
 	opts ...CheckpointSignOption,
@@ -121,7 +119,7 @@ func SignCheckpointReceiptChain(
 
 	protected, err := canonicalReceiptCBOR.Marshal(map[int64]any{
 		checkpointLabelAlg:       int64(signer.Algorithm()),
-		checkpointLabelVDS:       CheckpointVDSConsistency,
+		checkpointLabelVDS:       VDSMMRProfile,
 		CheckpointLabelTreeSize2: proofs[len(proofs)-1].TreeSize2,
 	})
 	if err != nil {
@@ -142,12 +140,8 @@ func SignCheckpointReceiptChain(
 	for label, value := range options.extras {
 		extras[label] = value
 	}
-	if options.peakReceipts {
-		receipts, err := SignPeakReceipts(signer, options.kid, accumulator)
-		if err != nil {
-			return nil, err
-		}
-		encoded, err := canonicalReceiptCBOR.Marshal(receipts)
+	if options.peakReceipts != nil {
+		encoded, err := canonicalReceiptCBOR.Marshal(options.peakReceipts)
 		if err != nil {
 			return nil, fmt.Errorf("encode peak receipts: %w", err)
 		}
@@ -159,11 +153,24 @@ func SignCheckpointReceiptChain(
 	return EncodeCheckpointReceiptChain(protected, proofs, signature, extras)
 }
 
-// SignPeakReceipts signs one peak inclusion receipt per accumulator peak: a
-// tagged COSE_Sign1 with a detached payload (the peak node value, per the
-// draft-bryce Receipt of Inclusion) and an empty unprotected header. Proofs
-// of inclusion for individual entries are attached to the unprotected header
-// on demand, trustlessly, by whoever holds the log data (see NewReceipt).
+// SignPeakReceipts signs one -01 receipt of inclusion per accumulator peak
+// (ADR-0072 D9): the signature is over the slim protected header and the peak
+// node value as the detached payload, per the draft-bryce Receipt of
+// Inclusion. It returns each receipt encoded with no proof, so with no
+// verifiable-proofs label (396). Proofs ride in the unprotected header,
+// outside the signature: the issuer decodes each receipt
+// (DecodeInclusionReceipt), sets its proof and re-encodes it
+// (EncodeInclusionReceipt), and a holder mints a receipt for any node under
+// the peak by replacing it (see NewReceipt).
+//
+// What the signed peaks mean is the issuer's responsibility, above this
+// package:
+//   - -01 section 6: sign only the peaks of an accumulator the issuer has
+//     proved consistent and signed in a receipt of consistency.
+//   - ADR-0072 D9: the receipts a checkpoint carries (WithPeakReceipts) are
+//     each complete, with the empty-path proof of the peak (mmr.Peaks gives
+//     its index) and, when the peak is a leaf, that leaf's ts-leaf-data
+//     (NewTsLeafData).
 //
 // It is a specific property of MMR based logs that inclusion proofs always
 // lead to an accumulator peak, so signing each peak once pre-signs a receipt
@@ -172,13 +179,13 @@ func SignCheckpointReceiptChain(
 // peak for any element changes less and less frequently (log base 2) as the
 // log grows, so old receipts remain useful.
 //
-// The protected header is slim - {1: alg, 395: vds, 4: kid} - carrying no key
+// The protected header is slim - {1: alg, 4: kid, 395: vds} - carrying no key
 // material; verifiers obtain the log's public key the same way as for the
 // checkpoint itself. kid may be nil, in which case label 4 is omitted.
 func SignPeakReceipts(signer cose.Signer, kid []byte, accumulator [][]byte) ([][]byte, error) {
 	headers := map[int64]any{
 		checkpointLabelAlg: int64(signer.Algorithm()),
-		checkpointLabelVDS: CheckpointVDSConsistency,
+		checkpointLabelVDS: VDSMMRProfile,
 	}
 	if len(kid) > 0 {
 		headers[int64(cose.HeaderLabelKeyID)] = kid
@@ -194,9 +201,10 @@ func SignPeakReceipts(signer cose.Signer, kid []byte, accumulator [][]byte) ([][
 		if err != nil {
 			return nil, fmt.Errorf("sign peak receipt %d: %w", i, err)
 		}
-		signature = normalizeSignatureLowS(signer.Algorithm(), signature)
-		sign1 := []any{protected, map[int64]cbor.RawMessage{}, nil, signature}
-		receipts[i], err = canonicalReceiptCBOR.Marshal(cbor.Tag{Number: 18, Content: sign1})
+		receipts[i], err = EncodeInclusionReceipt(InclusionReceipt{
+			ProtectedHeader: protected,
+			Signature:       normalizeSignatureLowS(signer.Algorithm(), signature),
+		})
 		if err != nil {
 			return nil, fmt.Errorf("encode peak receipt %d: %w", i, err)
 		}
@@ -204,100 +212,35 @@ func SignPeakReceipts(signer cose.Signer, kid []byte, accumulator [][]byte) ([][
 	return receipts, nil
 }
 
-// strictHeaderCBOR decodes protected headers: duplicate keys, indefinite
-// lengths and tags are rejected, so that the signed bytes have exactly one
-// reading. A canonical parser (the univocity contract's) and this reader
-// must agree on every accepted header.
-var strictHeaderCBOR cbor.DecMode
-
-func init() {
-	dm, err := cbor.DecOptions{
-		DupMapKey:   cbor.DupMapKeyEnforcedAPF,
-		IndefLength: cbor.IndefLengthForbidden,
-		TagsMd:      cbor.TagsForbidden,
-	}.DecMode()
-	if err != nil {
-		panic(fmt.Sprintf("massifs: strict cbor mode: %v", err))
-	}
-	strictHeaderCBOR = dm
-}
-
-// decodeProtectedHeader decodes a checkpoint receipt's protected header
-// strictly and requires it to be in canonical form: re-encoding the decoded
-// map must reproduce the input bytes, so a non-canonical integer encoding or
-// key order is rejected rather than read.
-func decodeProtectedHeader(protectedHeader []byte) (map[int64]any, error) {
-	var m map[int64]any
-	if err := strictHeaderCBOR.Unmarshal(protectedHeader, &m); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrProtectedHeaderInvalid, err)
-	}
-	canonical, err := canonicalReceiptCBOR.Marshal(m)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrProtectedHeaderInvalid, err)
-	}
-	if !bytes.Equal(canonical, protectedHeader) {
-		return nil, fmt.Errorf("%w: not canonical cbor", ErrProtectedHeaderInvalid)
-	}
-	// ADR-0066 D9: a label the verifier does not read may carry only an
-	// integer, a byte string, a text string, false/true/null or a float
-	// (shortest form, already enforced by the canonical re-encode above).
-	// Containers, tags, undefined and other simple values are rejected so
-	// that every verifier agrees on which headers are valid.
-	for label, v := range m {
-		switch v.(type) {
-		case int64, uint64, []byte, string, bool, nil, float64, float32:
-		default:
-			return nil, fmt.Errorf("%w: label %d carries a value type the profile excludes (%T)",
-				ErrProtectedHeaderInvalid, label, v)
-		}
-	}
-	return m, nil
-}
-
 // ProtectedHeaderAlgorithm reads the COSE algorithm from a checkpoint receipt's
-// protected header (label 1), as the contract does. Useful for consumers
-// selecting a verification path.
+// protected header (label 1), as the contract does. The header is walked under
+// ADR-0072 D6 first, so a header the profile refuses has no algorithm. Useful
+// for consumers selecting a verification path.
 func ProtectedHeaderAlgorithm(protectedHeader []byte) (int64, error) {
-	m, err := decodeProtectedHeader(protectedHeader)
+	h, err := readProtectedHeaderLabels(protectedHeader)
 	if err != nil {
 		return 0, err
 	}
-	v, ok := m[checkpointLabelAlg]
-	if !ok {
+	if !h.hasAlg {
 		return 0, fmt.Errorf("%w: protected header has no algorithm (label %d)",
 			ErrProtectedHeaderInvalid, checkpointLabelAlg)
 	}
-	switch alg := v.(type) {
-	case int64:
-		return alg, nil
-	case uint64:
-		if alg > math.MaxInt64 {
-			return 0, fmt.Errorf("%w: algorithm %d out of range", ErrProtectedHeaderInvalid, alg)
-		}
-		return int64(alg), nil
-	default:
-		return 0, fmt.Errorf("%w: algorithm is not an integer", ErrProtectedHeaderInvalid)
-	}
+	return h.alg, nil
 }
 
 // ProtectedHeaderTreeSize reads the signed tree-size-2 from a checkpoint
 // receipt's protected header (label CheckpointLabelTreeSize2, ADR-0066). It
 // returns ErrSignedSizeMissing when the label is absent, which is the case
 // for any header signed before ADR-0066 (the {1, 395} form), and
-// ErrProtectedHeaderInvalid when the header is not canonical or the value is
-// not an unsigned integer.
+// ErrProtectedHeaderInvalid when the header is not deterministic CBOR under
+// ADR-0072 D6 or the value is not an unsigned integer.
 func ProtectedHeaderTreeSize(protectedHeader []byte) (uint64, error) {
-	m, err := decodeProtectedHeader(protectedHeader)
+	h, err := readProtectedHeaderLabels(protectedHeader)
 	if err != nil {
 		return 0, err
 	}
-	v, ok := m[CheckpointLabelTreeSize2]
-	if !ok {
+	if !h.hasTreeSize2 {
 		return 0, fmt.Errorf("%w: label %d", ErrSignedSizeMissing, CheckpointLabelTreeSize2)
 	}
-	size, ok := v.(uint64)
-	if !ok {
-		return 0, fmt.Errorf("%w: tree-size-2 is not an unsigned integer", ErrProtectedHeaderInvalid)
-	}
-	return size, nil
+	return h.treeSize2, nil
 }

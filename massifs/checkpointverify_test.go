@@ -180,7 +180,7 @@ func TestVerifyCheckpointReceiptRequiresSignedSize(t *testing.T) {
 	require.NoError(t, err)
 	protected, err := canonicalReceiptCBOR.Marshal(map[int64]int64{
 		checkpointLabelAlg: int64(signer.Algorithm()),
-		checkpointLabelVDS: CheckpointVDSConsistency,
+		checkpointLabelVDS: VDSMMRProfile,
 	})
 	require.NoError(t, err)
 	signature, err := signer.Sign(rand.Reader, SigStructure(protected, DetachedPayload(accumulator)))
@@ -237,7 +237,7 @@ func TestVerifyCheckpointReceiptRejectsInvalidAlgorithm(t *testing.T) {
 			name: "alg is a well-formed integer",
 			fields: map[int64]any{
 				checkpointLabelAlg:       int64(signer.Algorithm()),
-				checkpointLabelVDS:       CheckpointVDSConsistency,
+				checkpointLabelVDS:       VDSMMRProfile,
 				CheckpointLabelTreeSize2: sizes[2],
 			},
 			wantErr: nil,
@@ -245,7 +245,7 @@ func TestVerifyCheckpointReceiptRejectsInvalidAlgorithm(t *testing.T) {
 		{
 			name: "alg is absent",
 			fields: map[int64]any{
-				checkpointLabelVDS:       CheckpointVDSConsistency,
+				checkpointLabelVDS:       VDSMMRProfile,
 				CheckpointLabelTreeSize2: sizes[2],
 			},
 			wantErr: ErrProtectedHeaderInvalid,
@@ -254,7 +254,7 @@ func TestVerifyCheckpointReceiptRejectsInvalidAlgorithm(t *testing.T) {
 			name: "alg is a byte string",
 			fields: map[int64]any{
 				checkpointLabelAlg:       cbor.RawMessage{0x41, 0x26}, // h'26'
-				checkpointLabelVDS:       CheckpointVDSConsistency,
+				checkpointLabelVDS:       VDSMMRProfile,
 				CheckpointLabelTreeSize2: sizes[2],
 			},
 			wantErr: ErrProtectedHeaderInvalid,
@@ -263,7 +263,7 @@ func TestVerifyCheckpointReceiptRejectsInvalidAlgorithm(t *testing.T) {
 			name: "alg is a boolean",
 			fields: map[int64]any{
 				checkpointLabelAlg:       false,
-				checkpointLabelVDS:       CheckpointVDSConsistency,
+				checkpointLabelVDS:       VDSMMRProfile,
 				CheckpointLabelTreeSize2: sizes[2],
 			},
 			wantErr: ErrProtectedHeaderInvalid,
@@ -272,7 +272,7 @@ func TestVerifyCheckpointReceiptRejectsInvalidAlgorithm(t *testing.T) {
 			name: "alg is null",
 			fields: map[int64]any{
 				checkpointLabelAlg:       cbor.RawMessage{0xf6}, // null
-				checkpointLabelVDS:       CheckpointVDSConsistency,
+				checkpointLabelVDS:       VDSMMRProfile,
 				CheckpointLabelTreeSize2: sizes[2],
 			},
 			wantErr: ErrProtectedHeaderInvalid,

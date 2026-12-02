@@ -101,8 +101,56 @@ entries note the affected module.
   the length the two sizes imply. Failures wrap the new sentinels
   `ErrIncompleteTreeSize`, `ErrConsistencyPathLength`,
   `ErrConsistencyPeakCount` and `ErrConsistencyRootMismatch`.
+- **massifs:** receipts of inclusion are draft -01's (protocol ADR-0072 D9,
+  D10), and the verifier takes the entry-digest, not the leaf.
+  - `MMRiverInclusionProof` is `{Index, InclusionPath, TsLeafData}` and
+    encodes as `bstr .cbor [index, path, ? ts-leaf-data]`
+    (`EncodeInclusionProof`, `DecodeInclusionProof`); the `{1, 2}` map form,
+    `MMRiverVerifiableProofs`, `MMRiverVerifiableProofsHeader` and
+    `MMRiverConsistencyProof` are removed. `InclusionReceipt.Proofs`
+    replaces the single proof: `EncodeInclusionReceipt` and
+    `DecodeInclusionReceipt` carry any number of proofs, in increasing
+    order of position (ADR-0072 D10.3), and a nil, detached payload. A
+    receipt with no proof has no label 396, so a signed peak can be
+    decoded, given a proof and re-encoded; an empty proofs array, proofs
+    out of order and an attached payload are `ErrReceiptMalformed`.
+  - `VerifyInclusionReceipt(receipt, verifier, entryDigest)` replaces
+    `VerifySignedInclusionReceipt` and `VerifySignedInclusionReceipts`. It
+    requires exactly one proof (D10.3), rebuilds the leaf with
+    `mmr.LeafValue` from the entry-digest and the proof's index and
+    ts-leaf-data, walks the one path with
+    `mmr.IncludedRootChecked`, and checks the signature over the peak. It
+    returns `ErrPathTooLong`, `ErrReceiptMalformed` (also for a path element
+    that is not 32 bytes, and for ts-leaf-data on an interior-node proof),
+    `ErrTsLeafDataUnsupported`, `ErrVDSUnsupported`,
+    `ErrProtectedHeaderInvalid`, or `ErrSealVerifyFailed`
+    (`ErrSignatureMalleable` for a high-s signature).
+  - `NewReceipt` returns the encoded receipt (`[]byte`), not a
+    `*cose.CoseSign1Message`, and fills a leaf's ts-leaf-data from the
+    massif's leaf table (`MassifContext.LeafIDTimestamp`).
+  - `SignPeakReceipts` still returns each peak's receipt encoded with no
+    proof. `WithPeakReceipts(receipts [][]byte)` carries the issuer's
+    encoded peak receipts verbatim, and no longer signs. A sealer composes
+    ADR-0072 D9's form: sign the accumulator's peaks, decode each receipt,
+    give it the empty-path proof of its peak (with the leaf's ts-leaf-data
+    for a leaf peak), re-encode it, and carry them.
+- **massifs:** one walker reads every receipt's protected header (ADR-0072
+  D6, D7), for inclusion and consistency receipts. It replaces the
+  allowlist of value types: unread labels of any type are skipped with deep
+  checks and a nesting limit of 16, labels are integers or text strings,
+  `crit` is honoured, and `vds` must be the profile's one value, 3
+  (`ErrVDSUnsupported`; `ErrVDSMismatch` for another value when verifying
+  from trusted state). `ProtectedHeaderAlgorithm` and
+  `ProtectedHeaderTreeSize` walk the header the same way, without the vds
+  check.
+- **massifs:** `CheckpointVDSConsistency` is renamed `VDSMMRProfile`:
+  receipts of inclusion and of consistency both carry it, and it is the
+  only vds the package implements.
 
 ### Added
+
+- **massifs:** `NewTsLeafData`, `IDTimestampFromTsLeafData` and
+  `MassifContext.LeafIDTimestamp`.
 
 - **mmr:** `LeafValue(i, tsLeafData, entryDigest)`, the draft -01 leaf value
   (section 4.3), which refuses an index whose position wraps

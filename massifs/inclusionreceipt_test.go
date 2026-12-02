@@ -429,8 +429,8 @@ func TestVerifyInclusionReceiptRefusesTsLeafDataOnAnInteriorNode(t *testing.T) {
 	}
 }
 
-// A present but empty ts-leaf-data (h'') is not absent: -01 section 5 omits
-// an empty ts-leaf-data so that a proof has one encoding, so h'' is refused
+// A present but empty ts-leaf-data (h”) is not absent: -01 section 5 omits
+// an empty ts-leaf-data so that a proof has one encoding, so h” is refused
 // as receipt_malformed at decode, before any ts-leaf-data rule, at an interior
 // index and at a leaf alike. EncodeInclusionReceipt cannot write it, so the
 // proof is built by hand.

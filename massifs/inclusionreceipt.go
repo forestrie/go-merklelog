@@ -73,11 +73,17 @@ type MMRiverInclusionProof struct {
 }
 
 // InclusionReceipt is a decoded receipt of inclusion: the protected header
-// bytes as signed, the one proof, and the signature over the peak.
+// bytes as signed, its proofs, and the signature over the peak.
 type InclusionReceipt struct {
 	ProtectedHeader []byte
-	Proof           MMRiverInclusionProof
-	Signature       []byte
+	// Proofs are the receipt's inclusion proofs, in increasing order of
+	// position (ADR-0072 D10.3). The draft's receipt carries one or more; a
+	// signed peak waiting for its proof (SignPeakReceipts) carries none, and
+	// is encoded without the verifiable-proofs label (396). They ride outside
+	// the signature, so a holder sets or replaces them and re-encodes. A
+	// Forestrie verifier requires exactly one (D10.3).
+	Proofs    []MMRiverInclusionProof
+	Signature []byte
 	// Extras are the unprotected header labels other than the
 	// verifiable-proofs label (396), as encoded values: the label-1000
 	// delegation certificate of a delegated sealer rides here. Encoding
@@ -202,22 +208,14 @@ func decodeInclusionProof(bstr []byte) (MMRiverInclusionProof, error) {
 }
 
 // EncodeInclusionReceipt encodes a receipt of inclusion: a tagged COSE_Sign1
-// with the one proof in the unprotected header and a nil, detached payload.
+// with its proofs in the unprotected header and a nil, detached payload.
 // protectedHeader is the already encoded protected header, carried verbatim.
-// r.Extras are merged into the unprotected header beside the proofs.
+// r.Extras are merged into the unprotected header beside the proofs. With no
+// proofs, the verifiable-proofs label (396) is omitted. Several proofs must be
+// in increasing order of position (ADR-0072 D10.3), else ErrReceiptMalformed.
 func EncodeInclusionReceipt(r InclusionReceipt) ([]byte, error) {
-	proof, err := EncodeInclusionProof(r.Proof)
-	if err != nil {
-		return nil, err
-	}
-	proofs, err := canonicalReceiptCBOR.Marshal([]cbor.RawMessage{proof})
-	if err != nil {
-		return nil, fmt.Errorf("encode inclusion proofs array: %w", err)
-	}
-	verifiableProofs, err := canonicalReceiptCBOR.Marshal(
-		map[int64]cbor.RawMessage{checkpointKeyInclusionProof: proofs})
-	if err != nil {
-		return nil, fmt.Errorf("encode verifiable-proofs: %w", err)
+	if err := requireIncreasingProofs(r.Proofs); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrReceiptMalformed, err)
 	}
 	unprotected := map[int64]cbor.RawMessage{}
 	for label, value := range r.Extras {
@@ -229,7 +227,25 @@ func EncodeInclusionReceipt(r InclusionReceipt) ([]byte, error) {
 		}
 		unprotected[label] = value
 	}
-	unprotected[checkpointLabelVDP] = verifiableProofs
+	if len(r.Proofs) > 0 {
+		encoded := make([]cbor.RawMessage, len(r.Proofs))
+		for i, p := range r.Proofs {
+			var err error
+			if encoded[i], err = EncodeInclusionProof(p); err != nil {
+				return nil, err
+			}
+		}
+		proofs, err := canonicalReceiptCBOR.Marshal(encoded)
+		if err != nil {
+			return nil, fmt.Errorf("encode inclusion proofs array: %w", err)
+		}
+		verifiableProofs, err := canonicalReceiptCBOR.Marshal(
+			map[int64]cbor.RawMessage{checkpointKeyInclusionProof: proofs})
+		if err != nil {
+			return nil, fmt.Errorf("encode verifiable-proofs: %w", err)
+		}
+		unprotected[checkpointLabelVDP] = verifiableProofs
+	}
 	sign1 := []any{r.ProtectedHeader, unprotected, nil, r.Signature}
 	out, err := canonicalReceiptCBOR.Marshal(cbor.Tag{Number: 18, Content: sign1})
 	if err != nil {
@@ -239,10 +255,14 @@ func EncodeInclusionReceipt(r InclusionReceipt) ([]byte, error) {
 }
 
 // DecodeInclusionReceipt decodes a receipt of inclusion, strictly (ADR-0072
-// D6, D10): deterministic encodings throughout, a nil payload (an attached
-// one is refused), and exactly one proof. Every refusal is
-// ErrReceiptMalformed. It does not read the protected header or the proof's
-// ts-leaf-data; verification does.
+// D6, D10): deterministic encodings throughout and a nil payload (an attached
+// one is refused). It decodes any number of proofs, as the draft permits
+// several and a signed peak waiting for its proof has none, so that a holder
+// can set them and re-encode: none when the verifiable-proofs label (396) is
+// absent, else one or more, in increasing order of position (D10.3). Every
+// refusal is ErrReceiptMalformed. It does not read the protected header or
+// the proofs' ts-leaf-data, and does not require exactly one proof;
+// verification does.
 func DecodeInclusionReceipt(data []byte) (InclusionReceipt, error) {
 	r, err := decodeInclusionReceipt(data)
 	if err != nil {
@@ -316,10 +336,6 @@ func decodeInclusionReceipt(data []byte) (InclusionReceipt, error) {
 	if err != nil {
 		return zero, err
 	}
-	vpRaw, ok := vp[checkpointLabelVDP]
-	if !ok {
-		return zero, fmt.Errorf("no verifiable-proofs (label %d)", checkpointLabelVDP)
-	}
 	for label, value := range vp {
 		if label == checkpointLabelVDP {
 			continue
@@ -331,6 +347,11 @@ func decodeInclusionReceipt(data []byte) (InclusionReceipt, error) {
 			r.Extras = map[int64]cbor.RawMessage{}
 		}
 		r.Extras[label] = value
+	}
+	vpRaw, ok := vp[checkpointLabelVDP]
+	if !ok {
+		// A signed peak waiting for its proof (SignPeakReceipts).
+		return r, nil
 	}
 	if m, _ := cborMajorType(vpRaw); m != 5 {
 		return zero, errors.New("verifiable-proofs is not a map")
@@ -353,19 +374,37 @@ func decodeInclusionReceipt(data []byte) (InclusionReceipt, error) {
 	if err := receiptDecMode.Unmarshal(raw, &encoded); err != nil {
 		return zero, err
 	}
-	if len(encoded) != 1 {
-		return zero, fmt.Errorf("a Forestrie receipt carries one inclusion proof, got %d", len(encoded))
+	if len(encoded) == 0 {
+		return zero, errors.New("the inclusion proofs array is empty: the draft requires one or more")
 	}
 	if canonical, err := canonicalReceiptCBOR.Marshal(encoded); err != nil {
 		return zero, err
 	} else if !bytes.Equal(canonical, raw) {
 		return zero, errors.New("inclusion proofs are not canonically encoded")
 	}
-	r.Proof, err = DecodeInclusionProof(encoded[0])
-	if err != nil {
+	r.Proofs = make([]MMRiverInclusionProof, len(encoded))
+	for i, e := range encoded {
+		if r.Proofs[i], err = DecodeInclusionProof(e); err != nil {
+			return zero, fmt.Errorf("inclusion proof %d: %w", i, err)
+		}
+	}
+	if err := requireIncreasingProofs(r.Proofs); err != nil {
 		return zero, err
 	}
 	return r, nil
+}
+
+// requireIncreasingProofs requires several proofs to be in strictly
+// increasing order of position, as the generic primitives accept them
+// (ADR-0072 D10.3), so that a set of proofs has one encoding.
+func requireIncreasingProofs(proofs []MMRiverInclusionProof) error {
+	for i := 1; i < len(proofs); i++ {
+		if proofs[i].Index <= proofs[i-1].Index {
+			return fmt.Errorf("inclusion proof %d (index %d) does not follow index %d",
+				i, proofs[i].Index, proofs[i-1].Index)
+		}
+	}
+	return nil
 }
 
 // requireDeterministicItem requires v to be exactly one CBOR item in the
@@ -439,16 +478,17 @@ func VerifyInclusionReceipt(
 	// IndexHeight reports it as non-leaf, and V35 requires path_too_long for
 	// it. An interior node without ts-leaf-data names no entry, and the read
 	// below refuses it.
-	if len(r.Proof.TsLeafData) != 0 &&
-		r.Proof.Index != math.MaxUint64 && mmr.IndexHeight(r.Proof.Index) != 0 {
+	p := r.Proofs[0]
+	if len(p.TsLeafData) != 0 &&
+		p.Index != math.MaxUint64 && mmr.IndexHeight(p.Index) != 0 {
 		return nil, fmt.Errorf("%w: ts-leaf-data on interior mmr index %d",
-			ErrReceiptMalformed, r.Proof.Index)
+			ErrReceiptMalformed, p.Index)
 	}
-	idtimestamp, err := IDTimestampFromTsLeafData(r.Proof.TsLeafData)
+	idtimestamp, err := IDTimestampFromTsLeafData(p.TsLeafData)
 	if err != nil {
 		return nil, err
 	}
-	leaf, err := mmr.LeafValue(r.Proof.Index, r.Proof.TsLeafData, entryDigest)
+	leaf, err := mmr.LeafValue(p.Index, p.TsLeafData, entryDigest)
 	if err != nil {
 		if errors.Is(err, mmr.ErrLeafIndexOverflow) {
 			// The same refusal IncludedRootChecked makes for this index.
@@ -460,11 +500,12 @@ func VerifyInclusionReceipt(
 	if err != nil {
 		return nil, err
 	}
-	return &VerifiedInclusion{MMRIndex: r.Proof.Index, IDTimestamp: idtimestamp, Peak: peak}, nil
+	return &VerifiedInclusion{MMRIndex: p.Index, IDTimestamp: idtimestamp, Peak: peak}, nil
 }
 
 // decodeForVerification decodes a receipt of inclusion and walks its
-// protected header under D6 and D7 (a supported vds), requiring an algorithm.
+// protected header under D6 and D7 (a supported vds), requiring an algorithm
+// and exactly one proof (D10.3).
 func decodeForVerification(receipt []byte) (InclusionReceipt, protectedHeader, error) {
 	r, err := DecodeInclusionReceipt(receipt)
 	if err != nil {
@@ -479,6 +520,11 @@ func decodeForVerification(receipt []byte) (InclusionReceipt, protectedHeader, e
 			"%w: protected header has no algorithm (label %d)",
 			ErrProtectedHeaderInvalid, checkpointLabelAlg)
 	}
+	if len(r.Proofs) != 1 {
+		return InclusionReceipt{}, protectedHeader{}, fmt.Errorf(
+			"%w: a Forestrie receipt carries exactly one inclusion proof, got %d (D10.3)",
+			ErrReceiptMalformed, len(r.Proofs))
+	}
 	return r, header, nil
 }
 
@@ -488,7 +534,7 @@ func decodeForVerification(receipt []byte) (InclusionReceipt, protectedHeader, e
 func verifyInclusionPath(
 	r InclusionReceipt, header protectedHeader, node []byte, verifier cose.Verifier,
 ) ([]byte, error) {
-	peak, err := mmr.IncludedRootChecked(sha256.New(), r.Proof.Index, node, r.Proof.InclusionPath)
+	peak, err := mmr.IncludedRootChecked(sha256.New(), r.Proofs[0].Index, node, r.Proofs[0].InclusionPath)
 	if err != nil {
 		if errors.Is(err, mmr.ErrPathElementLength) {
 			return nil, fmt.Errorf("%w: %w", ErrReceiptMalformed, err)
@@ -497,7 +543,7 @@ func verifyInclusionPath(
 	}
 	if err := verifySignatureOver(
 		r.ProtectedHeader, r.Signature, header.alg, peak, verifier,
-		fmt.Sprintf("inclusion receipt for mmr index %d", r.Proof.Index),
+		fmt.Sprintf("inclusion receipt for mmr index %d", r.Proofs[0].Index),
 	); err != nil {
 		return nil, err
 	}

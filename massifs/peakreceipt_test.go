@@ -76,8 +76,8 @@ func (f *receiptFixture) seal(
 
 // sealPeakReceipts composes the peak receipts a checkpoint carries (ADR-0072
 // D9) as a sealer does: SignPeakReceipts signs each peak of the accumulator,
-// then each receipt gets the empty-path proof of its peak, with leafPeakTs as
-// the ts-leaf-data when the peak is a leaf.
+// then each receipt is decoded, given the empty-path proof of its peak (with
+// leafPeakTs as the ts-leaf-data when the peak is a leaf) and re-encoded.
 func sealPeakReceipts(
 	t *testing.T, signer cose.Signer, kid []byte, size uint64, accumulator [][]byte, leafPeakTs []byte,
 ) [][]byte {
@@ -86,16 +86,18 @@ func sealPeakReceipts(
 	require.NoError(t, err)
 	positions := mmr.Peaks(size - 1)
 	require.Len(t, positions, len(receipts))
-	encoded := make([][]byte, len(receipts))
-	for i, r := range receipts {
-		r.Proof = MMRiverInclusionProof{Index: positions[i], InclusionPath: [][]byte{}}
+	for i, encoded := range receipts {
+		r, err := DecodeInclusionReceipt(encoded)
+		require.NoError(t, err)
+		proof := MMRiverInclusionProof{Index: positions[i], InclusionPath: [][]byte{}}
 		if mmr.IndexHeight(positions[i]) == 0 {
-			r.Proof.TsLeafData = leafPeakTs
+			proof.TsLeafData = leafPeakTs
 		}
-		encoded[i], err = EncodeInclusionReceipt(r)
+		r.Proofs = []MMRiverInclusionProof{proof}
+		receipts[i], err = EncodeInclusionReceipt(r)
 		require.NoError(t, err)
 	}
-	return encoded
+	return receipts
 }
 
 // The sealer opts in to pre-signed peak receipts: one -01 receipt of
@@ -134,12 +136,12 @@ func TestSignCheckpointReceiptWithPeakReceipts(t *testing.T) {
 		// The proof is the one a minter would write for the peak: its node
 		// index from the sealed size, an empty path, and ts-leaf-data only
 		// when the peak is a leaf.
-		require.Equal(t, positions[i], receipt.Proof.Index)
-		require.Empty(t, receipt.Proof.InclusionPath)
+		require.Equal(t, positions[i], receipt.Proofs[0].Index)
+		require.Empty(t, receipt.Proofs[0].InclusionPath)
 		if i == len(positions)-1 {
-			require.Equal(t, NewTsLeafData(f.idstamps[2]), receipt.Proof.TsLeafData)
+			require.Equal(t, NewTsLeafData(f.idstamps[2]), receipt.Proofs[0].TsLeafData)
 		} else {
-			require.Empty(t, receipt.Proof.TsLeafData)
+			require.Empty(t, receipt.Proofs[0].TsLeafData)
 		}
 
 		got, err := verifyInclusionPath(receipt, header, accumulator[i], verifier)
@@ -177,10 +179,10 @@ func TestNewReceiptMintsVerifiableInclusionReceipts(t *testing.T) {
 
 		receipt, header, err := decodeForVerification(receiptBytes)
 		require.NoError(t, err, "receipt for mmr index %d", mmrIndex)
-		require.Equal(t, mmrIndex, receipt.Proof.Index)
+		require.Equal(t, mmrIndex, receipt.Proofs[0].Index)
 
 		if mmr.IndexHeight(mmrIndex) != 0 {
-			require.Empty(t, receipt.Proof.TsLeafData, "an interior node carries no ts-leaf-data")
+			require.Empty(t, receipt.Proofs[0].TsLeafData, "an interior node carries no ts-leaf-data")
 			node, err := f.mc.Get(mmrIndex)
 			require.NoError(t, err)
 			_, err = verifyInclusionPath(receipt, header, node, verifier)

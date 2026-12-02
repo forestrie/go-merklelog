@@ -80,13 +80,18 @@ entries note the affected module.
     encodes as `bstr .cbor [index, path, ? ts-leaf-data]`
     (`EncodeInclusionProof`, `DecodeInclusionProof`); the `{1, 2}` map form,
     `MMRiverVerifiableProofs`, `MMRiverVerifiableProofsHeader` and
-    `MMRiverConsistencyProof` are removed. `EncodeInclusionReceipt` and
-    `DecodeInclusionReceipt` carry one proof and a nil, detached payload;
-    anything else is `ErrReceiptMalformed`.
+    `MMRiverConsistencyProof` are removed. `InclusionReceipt.Proofs`
+    replaces the single proof: `EncodeInclusionReceipt` and
+    `DecodeInclusionReceipt` carry any number of proofs, in increasing
+    order of position (ADR-0072 D10.3), and a nil, detached payload. A
+    receipt with no proof has no label 396, so a signed peak can be
+    decoded, given a proof and re-encoded; an empty proofs array, proofs
+    out of order and an attached payload are `ErrReceiptMalformed`.
   - `VerifyInclusionReceipt(receipt, verifier, entryDigest)` replaces
     `VerifySignedInclusionReceipt` and `VerifySignedInclusionReceipts`. It
-    rebuilds the leaf with `mmr.LeafValue` from the entry-digest and the
-    proof's index and ts-leaf-data, walks the one path with
+    requires exactly one proof (D10.3), rebuilds the leaf with
+    `mmr.LeafValue` from the entry-digest and the proof's index and
+    ts-leaf-data, walks the one path with
     `mmr.IncludedRootChecked`, and checks the signature over the peak. It
     returns `ErrPathTooLong`, `ErrReceiptMalformed` (also for a path element
     that is not 32 bytes, and for ts-leaf-data on an interior-node proof),
@@ -96,13 +101,12 @@ entries note the affected module.
   - `NewReceipt` returns the encoded receipt (`[]byte`), not a
     `*cose.CoseSign1Message`, and fills a leaf's ts-leaf-data from the
     massif's leaf table (`MassifContext.LeafIDTimestamp`).
-  - `SignPeakReceipts` returns `[]InclusionReceipt`, each signed over its
-    peak with no proof set; the issuer sets the proof and encodes with
-    `EncodeInclusionReceipt`. `WithPeakReceipts(receipts [][]byte)` carries
-    the issuer's encoded peak receipts verbatim, and no longer signs. A
-    sealer composes ADR-0072 D9's form: sign the accumulator's peaks, give
-    each the empty-path proof of its peak (with the leaf's ts-leaf-data for
-    a leaf peak), and carry them.
+  - `SignPeakReceipts` still returns each peak's receipt encoded with no
+    proof. `WithPeakReceipts(receipts [][]byte)` carries the issuer's
+    encoded peak receipts verbatim, and no longer signs. A sealer composes
+    ADR-0072 D9's form: sign the accumulator's peaks, decode each receipt,
+    give it the empty-path proof of its peak (with the leaf's ts-leaf-data
+    for a leaf peak), re-encode it, and carry them.
 - **massifs:** one walker reads every receipt's protected header (ADR-0072
   D6, D7), for inclusion and consistency receipts. It replaces the
   allowlist of value types: unread labels of any type are skipped with deep

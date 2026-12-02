@@ -89,28 +89,34 @@ func NewReceipt(
 			"%w: failed to decode pre-signed peak receipt for: %d in MMR(%d)",
 			err, mmrIndex, check.MMRSize)
 	}
-	if peakReceipt.Proof.Index != peakPositions[peakIndex] {
-		return nil, fmt.Errorf(
-			"peak receipt %d of massif %d is for mmr index %d, want peak %d",
-			peakIndex, massifIndex, peakReceipt.Proof.Index, peakPositions[peakIndex])
+	// Only the signature and protected header are reused; any proof the
+	// carried receipt holds is replaced, and names its peak (D9).
+	for _, p := range peakReceipt.Proofs {
+		if p.Index != peakPositions[peakIndex] {
+			return nil, fmt.Errorf(
+				"peak receipt %d of massif %d is for mmr index %d, want peak %d",
+				peakIndex, massifIndex, p.Index, peakPositions[peakIndex])
+		}
 	}
 
-	minted := InclusionReceipt{
-		ProtectedHeader: peakReceipt.ProtectedHeader,
-		Proof:           MMRiverInclusionProof{Index: mmrIndex, InclusionPath: proof},
-		Signature:       peakReceipt.Signature,
-	}
+	minted := MMRiverInclusionProof{Index: mmrIndex, InclusionPath: proof}
 	// Under a delegated sealer the label-1000 certificate is the only route
 	// from the root to the sealing key (spec sections 2 and 4): copy it.
+	var extras map[int64]cbor.RawMessage
 	if cert, ok := check.Receipt.Extras[checkpointLabelDelegationCertificate]; ok {
-		minted.Extras = map[int64]cbor.RawMessage{checkpointLabelDelegationCertificate: cert}
+		extras = map[int64]cbor.RawMessage{checkpointLabelDelegationCertificate: cert}
 	}
 	if mmr.IndexHeight(mmrIndex) == 0 {
 		idtimestamp, err := verified.MassifContext.LeafIDTimestamp(mmrIndex)
 		if err != nil {
 			return nil, fmt.Errorf("idtimestamp of leaf %d: %w", mmrIndex, err)
 		}
-		minted.Proof.TsLeafData = NewTsLeafData(idtimestamp)
+		minted.TsLeafData = NewTsLeafData(idtimestamp)
 	}
-	return EncodeInclusionReceipt(minted)
+	return EncodeInclusionReceipt(InclusionReceipt{
+		ProtectedHeader: peakReceipt.ProtectedHeader,
+		Proofs:          []MMRiverInclusionProof{minted},
+		Signature:       peakReceipt.Signature,
+		Extras:          extras,
+	})
 }

@@ -182,8 +182,8 @@ func TestMMRProfile01PeakReceipts(t *testing.T) {
 
 		r, header, err := decodeForVerification(kat39Bytes(t, row.ReceiptHex))
 		require.NoError(t, err, row.Name)
-		require.Equal(t, row.PeakIndex, r.Proof.Index, row.Name)
-		require.Empty(t, r.Proof.InclusionPath, row.Name)
+		require.Equal(t, row.PeakIndex, r.Proofs[0].Index, row.Name)
+		require.Empty(t, r.Proofs[0].InclusionPath, row.Name)
 		peak, err := verifyInclusionPath(r, header, kat39Bytes(t, row.PeakHex), verifier)
 		require.NoError(t, err, row.Name)
 		require.Equal(t, row.PeakHex, hex.EncodeToString(peak), row.Name)
@@ -221,7 +221,7 @@ func TestSignedPeakReceiptsMatchTheVectors(t *testing.T) {
 		got, header, err := decodeForVerification(checkpoint.PeakReceipts[i])
 		require.NoError(t, err, row.Name)
 		require.Equal(t, want.ProtectedHeader, got.ProtectedHeader, row.Name)
-		require.Equal(t, want.Proof, got.Proof, row.Name)
+		require.Equal(t, want.Proofs, got.Proofs, row.Name)
 		_, err = verifyInclusionPath(got, header, accumulator[i], verifier)
 		require.NoError(t, err, row.Name)
 	}
@@ -229,7 +229,8 @@ func TestSignedPeakReceiptsMatchTheVectors(t *testing.T) {
 
 // SignPeakReceipts signs every peak it is given and attaches no proof: the
 // signature covers only the protected header and the detached peak, so the
-// issuer sets the proof (D9's empty-path proof, or any minted one) after.
+// issuer decodes each receipt, sets its proof (D9's empty-path proof, or any
+// minted one) and re-encodes it.
 func TestSignPeakReceiptsSignsEachPeakAndAttachesNoProof(t *testing.T) {
 	store, sizes := newFixtureMMR(t, 3) // MMR(4): an interior peak and a leaf peak
 	accumulator, err := mmr.PeakHashes(store, sizes[2]-1)
@@ -242,21 +243,91 @@ func TestSignPeakReceiptsSignsEachPeakAndAttachesNoProof(t *testing.T) {
 	// {1: -7, 4: 'kid', 395: 3}
 	protected := []byte{0xa3, 0x01, 0x26, 0x04, 0x43, 'k', 'i', 'd', 0x19, 0x01, 0x8b, 0x03}
 	positions := mmr.Peaks(sizes[2] - 1)
-	for i, r := range receipts {
+	for i, encoded := range receipts {
+		// d2 84 <protected> a0 f6 <signature>: an empty unprotected header.
+		at := 2 + 1 + len(protected)
+		require.Equal(t, []byte{0xa0, 0xf6}, encoded[at:at+2], i)
+		r, err := DecodeInclusionReceipt(encoded)
+		require.NoError(t, err, i)
 		require.Equal(t, protected, r.ProtectedHeader, i)
-		require.Equal(t, MMRiverInclusionProof{}, r.Proof, i)
+		require.Empty(t, r.Proofs, i)
 		require.Empty(t, r.Extras, i)
+		_, _, err = decodeForVerification(encoded)
+		require.ErrorIs(t, err, ErrReceiptMalformed, "a receipt with no proof does not verify")
 
-		r.Proof = MMRiverInclusionProof{Index: positions[i], InclusionPath: [][]byte{}}
+		proof := MMRiverInclusionProof{Index: positions[i], InclusionPath: [][]byte{}}
 		if mmr.IndexHeight(positions[i]) == 0 {
-			r.Proof.TsLeafData = NewTsLeafData(1)
+			proof.TsLeafData = NewTsLeafData(1)
 		}
-		encoded, err := EncodeInclusionReceipt(r)
+		r.Proofs = []MMRiverInclusionProof{proof}
+		completed, err := EncodeInclusionReceipt(r)
 		require.NoError(t, err)
-		got, header, err := decodeForVerification(encoded)
+		got, header, err := decodeForVerification(completed)
 		require.NoError(t, err, i)
 		_, err = verifyInclusionPath(got, header, accumulator[i], verifier)
 		require.NoError(t, err, i)
+	}
+}
+
+// The draft's receipt carries one or more proofs (inclusion-proofs = [+
+// inclusion-proof]), and a signed peak waiting for its proof carries none, so
+// the codec carries any number and re-encodes each byte for byte. Several are
+// in increasing order of position (ADR-0072 D10.3), and an empty proofs array
+// is not the draft's form. Only a Forestrie verifier requires exactly one.
+func TestInclusionReceiptCarriesAnyNumberOfProofs(t *testing.T) {
+	f := mp01Load(t)
+	verifier := mp01SealerVerifier(t, f)
+	// {1: -7, 395: 3}
+	protected := []byte{0xa2, 0x01, 0x26, 0x19, 0x01, 0x8b, 0x03}
+	signature := make([]byte, 64)
+	leaf0 := MMRiverInclusionProof{Index: 0, InclusionPath: [][]byte{}, TsLeafData: NewTsLeafData(1)}
+	leaf1 := MMRiverInclusionProof{Index: 1, InclusionPath: [][]byte{}, TsLeafData: NewTsLeafData(2)}
+
+	for name, proofs := range map[string][]MMRiverInclusionProof{
+		"no proof":   nil,
+		"one proof":  {leaf0},
+		"two proofs": {leaf0, leaf1},
+	} {
+		encoded, err := EncodeInclusionReceipt(InclusionReceipt{
+			ProtectedHeader: protected, Proofs: proofs, Signature: signature})
+		require.NoError(t, err, name)
+		r, err := DecodeInclusionReceipt(encoded)
+		require.NoError(t, err, name)
+		require.Equal(t, proofs, r.Proofs, name)
+		again, err := EncodeInclusionReceipt(r)
+		require.NoError(t, err, name)
+		require.Equal(t, encoded, again, name)
+		if len(proofs) != 1 {
+			_, err = VerifyInclusionReceipt(encoded, verifier, make([]byte, 32))
+			require.ErrorIs(t, err, ErrReceiptMalformed, name)
+		}
+	}
+
+	_, err := EncodeInclusionReceipt(InclusionReceipt{
+		ProtectedHeader: protected, Proofs: []MMRiverInclusionProof{leaf1, leaf0}, Signature: signature})
+	require.ErrorIs(t, err, ErrReceiptMalformed, "the encoder writes proofs in increasing order only")
+
+	p0, err := EncodeInclusionProof(leaf0)
+	require.NoError(t, err)
+	p1, err := EncodeInclusionProof(leaf1)
+	require.NoError(t, err)
+	build := func(proofs [][]byte) []byte {
+		encoded, err := canonicalReceiptCBOR.Marshal(cbor.Tag{Number: 18, Content: []any{
+			protected,
+			map[int64]any{checkpointLabelVDP: map[int64]any{checkpointKeyInclusionProof: proofs}},
+			nil,
+			signature,
+		}})
+		require.NoError(t, err)
+		return encoded
+	}
+	for name, encoded := range map[string][]byte{
+		"proofs out of order":   build([][]byte{p1, p0}),
+		"one index twice":       build([][]byte{p0, p0}),
+		"an empty proofs array": build([][]byte{}),
+	} {
+		_, err := DecodeInclusionReceipt(encoded)
+		require.ErrorIs(t, err, ErrReceiptMalformed, name)
 	}
 }
 
@@ -328,7 +399,7 @@ func TestInclusionProofEncoding(t *testing.T) {
 func TestDecodeInclusionReceiptRefusesNonDeterministicEnvelope(t *testing.T) {
 	valid, err := EncodeInclusionReceipt(InclusionReceipt{
 		ProtectedHeader: []byte{0xa1, 0x01, 0x26},
-		Proof:           MMRiverInclusionProof{Index: 0, TsLeafData: NewTsLeafData(1)},
+		Proofs:          []MMRiverInclusionProof{{Index: 0, TsLeafData: NewTsLeafData(1)}},
 		Signature:       []byte{1, 2, 3, 4},
 	})
 	require.NoError(t, err)
@@ -352,7 +423,7 @@ func TestDecodeInclusionReceiptRefusesNonDeterministicEnvelope(t *testing.T) {
 	// own re-encoding does not reach inside them.
 	withExtra, err := EncodeInclusionReceipt(InclusionReceipt{
 		ProtectedHeader: []byte{0xa1, 0x01, 0x26},
-		Proof:           MMRiverInclusionProof{Index: 0, TsLeafData: NewTsLeafData(1)},
+		Proofs:          []MMRiverInclusionProof{{Index: 0, TsLeafData: NewTsLeafData(1)}},
 		Signature:       []byte{1, 2, 3, 4},
 		Extras:          map[int64]cbor.RawMessage{1000: {0x41, 0xaa}},
 	})
@@ -364,7 +435,7 @@ func TestDecodeInclusionReceiptRefusesNonDeterministicEnvelope(t *testing.T) {
 
 	_, err = EncodeInclusionReceipt(InclusionReceipt{
 		ProtectedHeader: []byte{0xa1, 0x01, 0x26},
-		Proof:           MMRiverInclusionProof{Index: 0, TsLeafData: NewTsLeafData(1)},
+		Proofs:          []MMRiverInclusionProof{{Index: 0, TsLeafData: NewTsLeafData(1)}},
 		Signature:       []byte{1, 2, 3, 4},
 		Extras:          map[int64]cbor.RawMessage{1000: {0x58, 0x01, 0xaa}},
 	})
@@ -383,14 +454,7 @@ func TestDecodeInclusionReceiptRefusesNonDeterministicEnvelope(t *testing.T) {
 		nil, []byte{1, 2, 3, 4}}})
 	require.NoError(t, err)
 
-	noHeader396, err := canonicalReceiptCBOR.Marshal(cbor.Tag{Number: 18, Content: []any{
-		[]byte{0xa1, 0x01, 0x26},
-		map[int64]cbor.RawMessage{},
-		nil, []byte{1, 2, 3, 4}}})
-	require.NoError(t, err)
-
 	for name, enc := range map[string][]byte{
-		"a missing header 396":            noHeader396,
 		"a truncated receipt":             valid[:len(valid)-1],
 		"a non-shortest extra value":      nonShortestExtra,
 		"an extra verifiable-proofs key":  extraKeyReceipt,
@@ -419,7 +483,7 @@ func TestVerifyInclusionReceiptRefusesTsLeafDataOnAnInteriorNode(t *testing.T) {
 	} {
 		receipt, err := EncodeInclusionReceipt(InclusionReceipt{
 			ProtectedHeader: protected,
-			Proof:           MMRiverInclusionProof{Index: 2, TsLeafData: tsLeafData},
+			Proofs:          []MMRiverInclusionProof{{Index: 2, TsLeafData: tsLeafData}},
 			Signature:       make([]byte, 64),
 		})
 		require.NoError(t, err, name)
@@ -429,8 +493,9 @@ func TestVerifyInclusionReceiptRefusesTsLeafDataOnAnInteriorNode(t *testing.T) {
 	}
 }
 
-// A present but empty ts-leaf-data (h”) is not absent: -01 section 5 omits
-// an empty ts-leaf-data so that a proof has one encoding, so h” is refused
+// A present but empty ts-leaf-data (the empty byte string, 0x40) is not
+// absent: -01 section 5 omits an empty ts-leaf-data so that a proof has one
+// encoding, so a present empty one is refused
 // as receipt_malformed at decode, before any ts-leaf-data rule, at an interior
 // index and at a leaf alike. EncodeInclusionReceipt cannot write it, so the
 // proof is built by hand.
@@ -440,8 +505,8 @@ func TestVerifyInclusionReceiptRefusesAnEmptyTsLeafData(t *testing.T) {
 	// {1: -7, 395: 3}
 	protected := []byte{0xa2, 0x01, 0x26, 0x19, 0x01, 0x8b, 0x03}
 	for name, proof := range map[string][]byte{
-		"interior index 2": {0x83, 0x02, 0x80, 0x40}, // [2, [], h'']
-		"leaf index 0":     {0x83, 0x00, 0x80, 0x40}, // [0, [], h'']
+		"interior index 2": {0x83, 0x02, 0x80, 0x40}, // [2, [], empty bstr]
+		"leaf index 0":     {0x83, 0x00, 0x80, 0x40}, // [0, [], empty bstr]
 	} {
 		receipt, err := canonicalReceiptCBOR.Marshal(cbor.Tag{Number: 18, Content: []any{
 			protected,
@@ -464,7 +529,7 @@ func TestVerifyInclusionReceiptRefusesTheMaximumIndexAsPathTooLong(t *testing.T)
 	protected := []byte{0xa2, 0x01, 0x26, 0x19, 0x01, 0x8b, 0x03}
 	receipt, err := EncodeInclusionReceipt(InclusionReceipt{
 		ProtectedHeader: protected,
-		Proof:           MMRiverInclusionProof{Index: math.MaxUint64, TsLeafData: NewTsLeafData(1)},
+		Proofs:          []MMRiverInclusionProof{{Index: math.MaxUint64, TsLeafData: NewTsLeafData(1)}},
 		Signature:       make([]byte, 64),
 	})
 	require.NoError(t, err)

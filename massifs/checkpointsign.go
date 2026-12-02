@@ -156,10 +156,12 @@ func SignCheckpointReceiptChain(
 // SignPeakReceipts signs one -01 receipt of inclusion per accumulator peak
 // (ADR-0072 D9): the signature is over the slim protected header and the peak
 // node value as the detached payload, per the draft-bryce Receipt of
-// Inclusion. It returns each receipt with no proof. The proof rides in the
-// unprotected header, outside the signature, so the issuer sets it before
-// encoding with EncodeInclusionReceipt, and a holder mints a receipt for any
-// node under the peak by replacing it (see NewReceipt).
+// Inclusion. It returns each receipt encoded with no proof, so with no
+// verifiable-proofs label (396). Proofs ride in the unprotected header,
+// outside the signature: the issuer decodes each receipt
+// (DecodeInclusionReceipt), sets its proof and re-encodes it
+// (EncodeInclusionReceipt), and a holder mints a receipt for any node under
+// the peak by replacing it (see NewReceipt).
 //
 // What the signed peaks mean is the issuer's responsibility, above this
 // package:
@@ -180,7 +182,7 @@ func SignCheckpointReceiptChain(
 // The protected header is slim - {1: alg, 4: kid, 395: vds} - carrying no key
 // material; verifiers obtain the log's public key the same way as for the
 // checkpoint itself. kid may be nil, in which case label 4 is omitted.
-func SignPeakReceipts(signer cose.Signer, kid []byte, accumulator [][]byte) ([]InclusionReceipt, error) {
+func SignPeakReceipts(signer cose.Signer, kid []byte, accumulator [][]byte) ([][]byte, error) {
 	headers := map[int64]any{
 		checkpointLabelAlg: int64(signer.Algorithm()),
 		checkpointLabelVDS: CheckpointVDSConsistency,
@@ -193,15 +195,18 @@ func SignPeakReceipts(signer cose.Signer, kid []byte, accumulator [][]byte) ([]I
 		return nil, fmt.Errorf("encode peak receipt protected header: %w", err)
 	}
 
-	receipts := make([]InclusionReceipt, len(accumulator))
+	receipts := make([][]byte, len(accumulator))
 	for i, peak := range accumulator {
 		signature, err := signer.Sign(rand.Reader, SigStructure(protected, peak))
 		if err != nil {
 			return nil, fmt.Errorf("sign peak receipt %d: %w", i, err)
 		}
-		receipts[i] = InclusionReceipt{
+		receipts[i], err = EncodeInclusionReceipt(InclusionReceipt{
 			ProtectedHeader: protected,
 			Signature:       normalizeSignatureLowS(signer.Algorithm(), signature),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("encode peak receipt %d: %w", i, err)
 		}
 	}
 	return receipts, nil

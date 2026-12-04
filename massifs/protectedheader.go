@@ -39,7 +39,8 @@ var (
 
 // headerFault is a protected header refusal. reason is the stable name the
 // vectors use. Every fault is an ErrProtectedHeaderInvalid except the two vds
-// reasons, which match their own sentinels.
+// reasons, which match their own sentinels. alg_not_integer also matches
+// ErrSealVerifyFailed, so it carries two identities.
 type headerFault struct {
 	reason string
 	detail string
@@ -62,7 +63,7 @@ func (f *headerFault) Is(target error) bool {
 		return f.reason != "vds_unsupported" && f.reason != "vds_mismatch"
 	case ErrSealVerifyFailed:
 		// An alg that is not an integer is not ES256 or any algorithm the
-		// verifier holds a key for: refused as any other alg is (ADR-0075 D3).
+		// verifier holds a key for (ADR-0075 D3).
 		return f.reason == "alg_not_integer"
 	}
 	return false

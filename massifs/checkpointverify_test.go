@@ -231,7 +231,8 @@ func TestVerifyCheckpointReceiptRejectsInvalidAlgorithm(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		fields  map[int64]any
-		wantErr error // nil means the receipt must verify
+		verify  cose.Verifier // nil means the ES256 verifier
+		wantErr error         // nil means the receipt must verify
 	}{
 		{
 			name: "alg is a well-formed integer",
@@ -277,11 +278,70 @@ func TestVerifyCheckpointReceiptRejectsInvalidAlgorithm(t *testing.T) {
 			},
 			wantErr: ErrProtectedHeaderInvalid,
 		},
+		{
+			name: "alg is -35 (ES384), not a checkpoint algorithm",
+			fields: map[int64]any{
+				checkpointLabelAlg:       int64(-35),
+				checkpointLabelVDS:       VDSMMRProfile,
+				CheckpointLabelTreeSize2: sizes[2],
+			},
+			wantErr: ErrSealVerifyFailed,
+		},
+		{
+			name: "alg is -8 (EdDSA), not a checkpoint algorithm",
+			fields: map[int64]any{
+				checkpointLabelAlg:       int64(-8),
+				checkpointLabelVDS:       VDSMMRProfile,
+				CheckpointLabelTreeSize2: sizes[2],
+			},
+			wantErr: ErrSealVerifyFailed,
+		},
+		{
+			name: "alg is 1, not a checkpoint algorithm",
+			fields: map[int64]any{
+				checkpointLabelAlg:       int64(1),
+				checkpointLabelVDS:       VDSMMRProfile,
+				CheckpointLabelTreeSize2: sizes[2],
+			},
+			wantErr: ErrSealVerifyFailed,
+		},
+		{
+			name: "alg is KS256 under an ES256 verifier",
+			fields: map[int64]any{
+				checkpointLabelAlg:       int64(-65799),
+				checkpointLabelVDS:       VDSMMRProfile,
+				CheckpointLabelTreeSize2: sizes[2],
+			},
+			wantErr: ErrSealVerifyFailed,
+		},
+		{
+			name: "alg is KS256 under a KS256 verifier",
+			fields: map[int64]any{
+				checkpointLabelAlg:       int64(-65799),
+				checkpointLabelVDS:       VDSMMRProfile,
+				CheckpointLabelTreeSize2: sizes[2],
+			},
+			verify:  ks256Stub{verifier},
+			wantErr: nil,
+		},
+		{
+			name: "alg is -65798, not a checkpoint algorithm",
+			fields: map[int64]any{
+				checkpointLabelAlg:       int64(-65798),
+				checkpointLabelVDS:       VDSMMRProfile,
+				CheckpointLabelTreeSize2: sizes[2],
+			},
+			wantErr: ErrSealVerifyFailed,
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			protected, err := canonicalReceiptCBOR.Marshal(c.fields)
 			require.NoError(t, err)
 			receipt := sign(t, protected)
+			verifier := verifier
+			if c.verify != nil {
+				verifier = c.verify
+			}
 
 			_, err = VerifyCheckpointReceipt(store, &receipt, verifier)
 			if c.wantErr == nil {
@@ -298,6 +358,41 @@ func TestVerifyCheckpointReceiptRejectsInvalidAlgorithm(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A receipt properly signed under a non-checkpoint algorithm, with a verifier
+// of that algorithm, is refused: only the ES256/KS256 allowlist stops it, the
+// verifier-alg comparison agrees with the header (protocol section 3).
+func TestVerifyCheckpointReceiptRejectsSignedNonCheckpointAlgorithm(t *testing.T) {
+	store, sizes := newFixtureMMR(t, 3)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	require.NoError(t, err)
+	signer, err := cose.NewSigner(cose.AlgorithmES384, key)
+	require.NoError(t, err)
+	verifier, err := cose.NewVerifier(cose.AlgorithmES384, &key.PublicKey)
+	require.NoError(t, err)
+
+	proof, err := BuildConsistencyProof(store, 0, sizes[2])
+	require.NoError(t, err)
+	accumulator, err := mmr.PeakHashes(store, sizes[2]-1)
+	require.NoError(t, err)
+	protected, err := canonicalReceiptCBOR.Marshal(map[int64]any{
+		checkpointLabelAlg:       int64(cose.AlgorithmES384),
+		checkpointLabelVDS:       VDSMMRProfile,
+		CheckpointLabelTreeSize2: sizes[2],
+	})
+	require.NoError(t, err)
+	signature, err := signer.Sign(rand.Reader, SigStructure(protected, DetachedPayload(accumulator)))
+	require.NoError(t, err)
+	data, err := EncodeCheckpointReceipt(protected, proof, signature)
+	require.NoError(t, err)
+	receipt, err := DecodeCheckpointReceipt(data)
+	require.NoError(t, err)
+
+	_, err = VerifyCheckpointReceipt(store, &receipt, verifier)
+	require.ErrorIs(t, err, ErrSealVerifyFailed)
+	_, err = VerifyCheckpointReceiptFromState(0, nil, &receipt, verifier)
+	require.ErrorIs(t, err, ErrSealVerifyFailed)
 }
 
 // Third-party verification from a trusted state, with no log data: every
@@ -429,3 +524,10 @@ func TestVerifyCheckpointReceiptFromStateRejectsOffShapeProof(t *testing.T) {
 	_, err = VerifyCheckpointReceiptFromState(sizes[3], trusted, &replaced, verifier)
 	require.ErrorIs(t, err, ErrSealVerifyFailed)
 }
+
+// ks256Stub reports the KS256 algorithm and delegates verification to the
+// embedded ES256 verifier, so a KS256 header can be accepted without a
+// secp256k1 keccak verifier.
+type ks256Stub struct{ cose.Verifier }
+
+func (ks256Stub) Algorithm() cose.Algorithm { return cose.Algorithm(-65799) }

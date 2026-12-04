@@ -30,6 +30,9 @@ func TestProtectedHeaderValueVerdicts(t *testing.T) {
 		{"header that is not a map, whatever its head", "9fff", "malformed"},
 		{"a label that is not an integer or text, whatever its head", "a1ff", "label_type"},
 		{"crit text string beside an absent integer", "a4012602826161187b19018b033a0001018c08", "crit_invalid"},
+		{"checkpoint crit lists tree-size-2", "a401260281" + "3a0001018c19018b033a0001018c07", ""},
+		{"checkpoint crit lists alg", "a40126028101" + "19018b033a0001018c08", ""},
+		{"checkpoint crit lists kid", "a50126028104044101" + "19018b033a0001018c07", "crit_unsupported"},
 		{"crit of a text string alone", "a4012602816161" + "19018b033a0001018c08", "crit_unsupported"},
 	} {
 		raw, err := hex.DecodeString(tc.hex)

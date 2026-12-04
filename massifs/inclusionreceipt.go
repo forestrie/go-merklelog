@@ -513,7 +513,7 @@ func decodeForVerification(receipt []byte) (InclusionReceipt, protectedHeader, e
 	if err != nil {
 		return InclusionReceipt{}, protectedHeader{}, err
 	}
-	header, err := parseProtectedHeaderAlg(r.ProtectedHeader, false, true)
+	header, err := parseProtectedHeaderAs(r.ProtectedHeader, false, inclusionHeader)
 	if err != nil {
 		return InclusionReceipt{}, protectedHeader{}, err
 	}

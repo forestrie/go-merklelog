@@ -93,7 +93,7 @@ func parseProtectedHeader(raw []byte, fromTrustedState bool) (protectedHeader, e
 }
 
 // headerProfile is how a kind of receipt reads its protected header: the
-// labels its crit may list (nil: crit is not checked), whether it reads
+// labels its crit may list (a nil set implements none), whether it reads
 // tree-size-2, and whether a label 1 that is not an integer is recorded
 // instead of refused. Each follows that kind's reference verifier in
 // protocol scripts/check-vectors.py at a81bbd4.
@@ -164,7 +164,7 @@ func walkProtectedHeader(raw []byte) (map[string][]byte, error) {
 // uses, each by value whatever its encoding (ADR-0075 D3).
 func readProtectedHeader(labels map[string][]byte, profile headerProfile) (protectedHeader, error) {
 	var h protectedHeader
-	if crit, ok := labels[string(labelCrit)]; ok && profile.crit != nil {
+	if crit, ok := labels[string(labelCrit)]; ok {
 		if err := checkCrit(crit, labels, profile.crit); err != nil {
 			return h, err
 		}

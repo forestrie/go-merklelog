@@ -345,6 +345,41 @@ func TestVerifyCheckpointReceiptRejectsInvalidAlgorithm(t *testing.T) {
 	}
 }
 
+// A receipt properly signed under a non-checkpoint algorithm, with a verifier
+// of that algorithm, is refused: only the ES256/KS256 allowlist stops it, the
+// verifier-alg comparison agrees with the header (protocol section 3).
+func TestVerifyCheckpointReceiptRejectsSignedNonCheckpointAlgorithm(t *testing.T) {
+	store, sizes := newFixtureMMR(t, 3)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	require.NoError(t, err)
+	signer, err := cose.NewSigner(cose.AlgorithmES384, key)
+	require.NoError(t, err)
+	verifier, err := cose.NewVerifier(cose.AlgorithmES384, &key.PublicKey)
+	require.NoError(t, err)
+
+	proof, err := BuildConsistencyProof(store, 0, sizes[2])
+	require.NoError(t, err)
+	accumulator, err := mmr.PeakHashes(store, sizes[2]-1)
+	require.NoError(t, err)
+	protected, err := canonicalReceiptCBOR.Marshal(map[int64]any{
+		checkpointLabelAlg:       int64(cose.AlgorithmES384),
+		checkpointLabelVDS:       VDSMMRProfile,
+		CheckpointLabelTreeSize2: sizes[2],
+	})
+	require.NoError(t, err)
+	signature, err := signer.Sign(rand.Reader, SigStructure(protected, DetachedPayload(accumulator)))
+	require.NoError(t, err)
+	data, err := EncodeCheckpointReceipt(protected, proof, signature)
+	require.NoError(t, err)
+	receipt, err := DecodeCheckpointReceipt(data)
+	require.NoError(t, err)
+
+	_, err = VerifyCheckpointReceipt(store, &receipt, verifier)
+	require.ErrorIs(t, err, ErrSealVerifyFailed)
+	_, err = VerifyCheckpointReceiptFromState(0, nil, &receipt, verifier)
+	require.ErrorIs(t, err, ErrSealVerifyFailed)
+}
+
 // Third-party verification from a trusted state, with no log data: every
 // (trusted, sealed) pair of the fixture verifies and yields the sealed
 // accumulator.

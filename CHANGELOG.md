@@ -200,6 +200,15 @@ entries note the affected module.
 
 ### Fixed
 
+- **massifs:** `VerifyInclusionReceipt` refuses a receipt of inclusion
+  whose protected `alg` is not the integer -7 (ES256), as
+  `ErrSealVerifyFailed` (signature_invalid in the protocol's reason table).
+  It used to verify one signed under another alg, such as -35, with an
+  ES256 key. The high-s check now runs whatever the alg (it ran only for
+  ES256), for every signature of 64 bytes, checkpoint receipts included;
+  a high-s signature still matches `ErrSignatureMalleable` too. Peak
+  receipts keep the reference verifier's rule: low-s, no alg comparison.
+
 - **urkle:** `NewBuilderFromFrontier` now rejects a decoded frontier whose
   `Pending` node ref is out of range (`>= Next`, or `NoRef` on a non-empty
   trie) with `ErrFrontierBadState`, instead of panicking on out-of-bounds node

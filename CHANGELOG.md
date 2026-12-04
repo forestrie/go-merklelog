@@ -143,6 +143,21 @@ entries note the affected module.
   from trusted state). `ProtectedHeaderAlgorithm` and
   `ProtectedHeaderTreeSize` walk the header the same way, without the vds
   check.
+- **massifs:** the receipt protected header walker steps over the value of
+  a label it does not read (protocol ADR-0075, amending ADR-0072 D6). It
+  checks only that the value is well-formed CBOR, indefinite lengths and
+  the break code included, and nests at most 16 deep (an indefinite array
+  or map is one level, string chunks none). Shortest-form heads, floats,
+  nested map key order and UTF-8 are no longer checked inside values, and
+  `invalid_utf8` is no longer a reason. The map head and the labels stay
+  strict, but a text label is not checked as UTF-8. `alg`, `vds`,
+  `tree-size-2` and `crit` are read by value whatever their head length;
+  `crit` may be an indefinite-length array, and a text string in it is
+  `crit_unsupported`. A header that is not a map is `malformed`. A
+  non-integer `alg` matches `ErrSealVerifyFailed`. Every header the
+  package emits keeps its bytes, and the envelope's raw values stay
+  core deterministic. The test copies of the KAT-39 and -01 vectors are
+  protocol commit a81bbd4.
 - **massifs:** `CheckpointVDSConsistency` is renamed `VDSMMRProfile`:
   receipts of inclusion and of consistency both carry it, and it is the
   only vds the package implements.

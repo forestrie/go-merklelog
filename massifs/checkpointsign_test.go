@@ -166,8 +166,6 @@ func TestProtectedHeaderTreeSizeRejectsNonCanonicalHeaders(t *testing.T) {
 		hex  string
 	}{
 		{"duplicate size label, 4 then 8", "a4012619018b033a0001018c043a0001018c08"},
-		{"non-canonical uint for 8", "a3012619018b033a0001018c1a00000008"},
-		{"non-canonical uint for 8 (1 byte form)", "a3012619018b033a0001018c1808"},
 		{"indefinite-length map", "bf012619018b033a0001018c08ff"},
 		{"reversed key order", "a33a0001018c0819018b030126"},
 		{"tagged size", "a3012619018b033a0001018cc108"},
@@ -182,6 +180,19 @@ func TestProtectedHeaderTreeSizeRejectsNonCanonicalHeaders(t *testing.T) {
 			_, err = ProtectedHeaderTreeSize(header)
 			require.ErrorIs(t, err, ErrProtectedHeaderInvalid)
 		})
+	}
+
+	// A value the verifier reads is read by value, whatever its encoding
+	// (protocol ADR-0075 D3): tree-size-2 written in a longer head is 8.
+	for _, h := range []string{
+		"a3012619018b033a0001018c1a00000008",
+		"a3012619018b033a0001018c1808",
+	} {
+		header, err := hex.DecodeString(h)
+		require.NoError(t, err)
+		signed, err := ProtectedHeaderTreeSize(header)
+		require.NoError(t, err)
+		require.Equal(t, uint64(8), signed)
 	}
 
 	// The canonical form of the same map is accepted.

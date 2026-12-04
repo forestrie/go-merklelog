@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"errors"
 	"math/big"
 	"testing"
 
@@ -95,4 +96,29 @@ func TestInclusionReceiptRefusesAlgOtherThanES256(t *testing.T) {
 		_, err := VerifyInclusionReceipt(resign(t, algFloat, true), verifier, entry)
 		require.ErrorIs(t, err, ErrSignatureMalleable)
 	})
+	// The alg refusal comes after the path walk: a receipt whose path is
+	// refused keeps that reason whatever its protected header says. No
+	// re-signing, the refusal precedes the signature check.
+	for _, name := range []string{"reject/path-bound-63", "reject/short-path-element"} {
+		var receiptHex, digestHex string
+		for _, r := range f.InclusionReceipts {
+			if r.Name == name {
+				receiptHex, digestHex = r.ReceiptHex, r.Entry.EntryDigestHex
+			}
+		}
+		require.NotEmpty(t, receiptHex, name)
+		for hname, protected := range map[string][]byte{"no alg": noAlg, "alg -35": alg35} {
+			t.Run(name+" with "+hname+" keeps its path reason", func(t *testing.T) {
+				r, err := DecodeInclusionReceipt(kat39Bytes(t, receiptHex))
+				require.NoError(t, err)
+				r.ProtectedHeader = protected
+				out, err := EncodeInclusionReceipt(r)
+				require.NoError(t, err)
+				_, err = VerifyInclusionReceipt(out, verifier, kat39Bytes(t, digestHex))
+				require.Error(t, err)
+				require.NotErrorIs(t, err, ErrSealVerifyFailed)
+				require.True(t, errors.Is(err, ErrPathTooLong) || errors.Is(err, ErrReceiptMalformed), "%v", err)
+			})
+		}
+	}
 }

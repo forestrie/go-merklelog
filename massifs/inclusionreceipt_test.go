@@ -29,6 +29,7 @@ const mmrProfile01VectorsSHA256 = "0fbe938d8c3b87b76b2b0cee1445021b198261b7d4d1f
 type mp01File struct {
 	Keys struct {
 		Sealer struct {
+			PrivateHex string `json:"private_hex"`
 			PublicXHex string `json:"public_x_hex"`
 			PublicYHex string `json:"public_y_hex"`
 			KidHex     string `json:"kid_hex"`

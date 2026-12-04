@@ -40,32 +40,31 @@ const nodeWidth = sha256.Size
 // size compared is the last proof's: an intermediate step is reached from
 // trusted state by the fold, and a receipt whose signed size named an
 // intermediate step would leave the final accumulator unsigned (ADR-0066 D2).
-func checkProtectedHeader(receipt *CheckpointReceipt, fromTrustedState bool) (size uint64, alg int64, err error) {
+func checkProtectedHeader(receipt *CheckpointReceipt, fromTrustedState bool) (size uint64, err error) {
 	if len(receipt.Proofs) == 0 {
-		return 0, 0, ErrProofChainEmpty
+		return 0, ErrProofChainEmpty
 	}
 	header, err := parseProtectedHeader(receipt.ProtectedHeader, fromTrustedState)
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
 	if !header.hasAlg {
-		return 0, 0, fmt.Errorf("%w: protected header has no algorithm (label %d)",
+		return 0, fmt.Errorf("%w: protected header has no algorithm (label %d)",
 			ErrProtectedHeaderInvalid, checkpointLabelAlg)
 	}
-	alg = header.alg
 	if !header.hasTreeSize2 {
-		return 0, 0, fmt.Errorf("%w: label %d", ErrSignedSizeMissing, CheckpointLabelTreeSize2)
+		return 0, fmt.Errorf("%w: label %d", ErrSignedSizeMissing, CheckpointLabelTreeSize2)
 	}
 	signed := header.treeSize2
 	size = receipt.Proofs[len(receipt.Proofs)-1].TreeSize2
 	if signed != size {
-		return 0, 0, fmt.Errorf(
+		return 0, fmt.Errorf(
 			"%w: signed %d, declared %d", ErrSignedSizeMismatch, signed, size)
 	}
 	if size == 0 || mmr.MMRSizeForLeafCount(mmr.PeaksBitmap(size)) != size {
-		return 0, 0, fmt.Errorf("%w: tree-size-2 %d", mmr.ErrIncompleteTreeSize, size)
+		return 0, fmt.Errorf("%w: tree-size-2 %d", mmr.ErrIncompleteTreeSize, size)
 	}
-	return size, alg, nil
+	return size, nil
 }
 
 // checkNodeWidths requires every path node and right peak of the proof to be
@@ -135,32 +134,43 @@ var p256HalfOrder = func() *big.Int {
 }()
 
 func verifyReceiptSignature(
-	receipt *CheckpointReceipt, alg int64, size uint64, accumulator [][]byte,
+	receipt *CheckpointReceipt, size uint64, accumulator [][]byte,
 	verifier cose.Verifier,
 ) error {
 	return verifySignatureOver(
-		receipt.ProtectedHeader, receipt.Signature, alg, DetachedPayload(accumulator), verifier,
+		receipt.ProtectedHeader, receipt.Signature, DetachedPayload(accumulator), verifier,
 		fmt.Sprintf("checkpoint receipt for sealed size %d", size))
 }
 
-// verifySignatureOver checks signature over the COSE Sig_structure of
-// protected and the detached payload.
-func verifySignatureOver(
-	protected, signature []byte, alg int64, payload []byte, verifier cose.Verifier, what string,
-) error {
-	// The contract's P-256 verifier rejects a high-s signature; go-cose's does
-	// not. Reject it here so no receipt verifies off-chain that the chain
-	// refuses. The sealer normalises to low-s (normalizeSignatureLowS), so no
-	// genuine receipt is affected. alg is already known to be a CBOR
-	// integer (the header walk ran first), so unlike before this guard
-	// is never silently skipped for a header whose algorithm could not be
-	// read.
-	if alg == int64(cose.AlgorithmES256) && len(signature) == 64 {
+// refuseHighS refuses the high-s twin of a P-256 signature, whatever the
+// protected header's alg: the reference verifier does the same
+// (protocol scripts/check-vectors.py refuse_high_s). The contract's P-256
+// verifier rejects a high-s signature; go-cose's does not. Reject it here so
+// no receipt verifies off-chain that the chain refuses. The sealer
+// normalises to low-s (normalizeSignatureLowS), so no genuine receipt is
+// affected. A signature that is not 64 bytes (KS256's is 65) is not a
+// P-256 one and is left to the verifier.
+func refuseHighS(signature []byte, what string) error {
+	if len(signature) == 64 {
 		s := new(big.Int).SetBytes(signature[32:])
 		if s.Cmp(p256HalfOrder) > 0 {
 			return fmt.Errorf("%w: %s: high-s signature: %w",
 				ErrSealVerifyFailed, what, ErrSignatureMalleable)
 		}
+	}
+	return nil
+}
+
+// verifySignatureOver checks signature over the COSE Sig_structure of
+// protected and the detached payload. It does not compare the protected
+// header's alg with the verifier's. A receipt of inclusion compares alg in
+// verifyInclusionPathAlg; the checkpoint path does not compare it at all, and
+// leaves the signature check to the verifier it is given.
+func verifySignatureOver(
+	protected, signature, payload []byte, verifier cose.Verifier, what string,
+) error {
+	if err := refuseHighS(signature, what); err != nil {
+		return err
 	}
 	if err := verifier.Verify(SigStructure(protected, payload), signature); err != nil {
 		return fmt.Errorf("%w: %s: %v", ErrSealVerifyFailed, what, err)
@@ -189,7 +199,7 @@ func VerifyCheckpointReceipt(
 	if verifier == nil {
 		return nil, ErrVerifierRequired
 	}
-	size, alg, err := checkProtectedHeader(receipt, true)
+	size, err := checkProtectedHeader(receipt, true)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +216,7 @@ func VerifyCheckpointReceipt(
 	if len(accumulator) == 0 {
 		return nil, fmt.Errorf("%w: no peaks for sealed size %d", ErrSealVerifyFailed, size)
 	}
-	if err := verifyReceiptSignature(receipt, alg, size, accumulator, verifier); err != nil {
+	if err := verifyReceiptSignature(receipt, size, accumulator, verifier); err != nil {
 		return nil, err
 	}
 	return accumulator, nil
@@ -238,7 +248,7 @@ func VerifyCheckpointReceiptFromState(
 	// From the empty tree there is no trusted state to compare with, so a vds
 	// other than the profile's is unsupported rather than a mismatch
 	// (ADR-0072 D7).
-	size, alg, err := checkProtectedHeader(receipt, trustedSize != 0)
+	size, err := checkProtectedHeader(receipt, trustedSize != 0)
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +286,7 @@ func VerifyCheckpointReceiptFromState(
 			"%w: the chain ends at size %d, the signed size is %d",
 			ErrProofChainNotContiguous, sizeFrom, size)
 	}
-	if err := verifyReceiptSignature(receipt, alg, size, accumulator, verifier); err != nil {
+	if err := verifyReceiptSignature(receipt, size, accumulator, verifier); err != nil {
 		return nil, err
 	}
 	return accumulator, nil

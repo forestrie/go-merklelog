@@ -497,7 +497,7 @@ func VerifyInclusionReceipt(
 		}
 		return nil, err
 	}
-	peak, err := verifyInclusionPath(r, header, leaf, verifier)
+	peak, err := verifyInclusionPathAlg(r, header, leaf, verifier, true)
 	if err != nil {
 		return nil, err
 	}
@@ -505,21 +505,17 @@ func VerifyInclusionReceipt(
 }
 
 // decodeForVerification decodes a receipt of inclusion and walks its
-// protected header under D6 and D7 (a supported vds), requiring an algorithm
-// and exactly one proof (D10.3).
+// protected header under D6 and D7 (a supported vds), requiring exactly one
+// proof (D10.3). An absent or non-integer alg is not refused here:
+// verifyInclusionPathAlg refuses it in the reference's order.
 func decodeForVerification(receipt []byte) (InclusionReceipt, protectedHeader, error) {
 	r, err := DecodeInclusionReceipt(receipt)
 	if err != nil {
 		return InclusionReceipt{}, protectedHeader{}, err
 	}
-	header, err := parseProtectedHeader(r.ProtectedHeader, false)
+	header, err := parseProtectedHeaderAlg(r.ProtectedHeader, false, true)
 	if err != nil {
 		return InclusionReceipt{}, protectedHeader{}, err
-	}
-	if !header.hasAlg {
-		return InclusionReceipt{}, protectedHeader{}, fmt.Errorf(
-			"%w: protected header has no algorithm (label %d)",
-			ErrProtectedHeaderInvalid, checkpointLabelAlg)
 	}
 	if len(r.Proofs) != 1 {
 		return InclusionReceipt{}, protectedHeader{}, fmt.Errorf(
@@ -530,10 +526,22 @@ func decodeForVerification(receipt []byte) (InclusionReceipt, protectedHeader, e
 }
 
 // verifyInclusionPath walks the receipt's one path from node and checks the
-// signature over the peak it reaches. It maps mmr.IncludedRootChecked's
-// errors to their stable reasons.
+// signature over the peak it reaches, without comparing alg: a peak receipt
+// (ADR-0072 D9) is checked this way, as the reference verifier's
+// verify_peak_receipt does. It maps mmr.IncludedRootChecked's errors to their
+// stable reasons.
 func verifyInclusionPath(
 	r InclusionReceipt, header protectedHeader, node []byte, verifier cose.Verifier,
+) ([]byte, error) {
+	return verifyInclusionPathAlg(r, header, node, verifier, false)
+}
+
+// verifyInclusionPathAlg is verifyInclusionPath; with requireES256 a protected
+// alg that is not the integer -7 is refused as signature_invalid
+// (ErrSealVerifyFailed), after the high-s check, in the reference's order.
+func verifyInclusionPathAlg(
+	r InclusionReceipt, header protectedHeader, node []byte, verifier cose.Verifier,
+	requireES256 bool,
 ) ([]byte, error) {
 	peak, err := mmr.IncludedRootChecked(sha256.New(), r.Proofs[0].Index, node, r.Proofs[0].InclusionPath)
 	if err != nil {
@@ -542,10 +550,17 @@ func verifyInclusionPath(
 		}
 		return nil, err
 	}
-	if err := verifySignatureOver(
-		r.ProtectedHeader, r.Signature, header.alg, peak, verifier,
-		fmt.Sprintf("inclusion receipt for mmr index %d", r.Proofs[0].Index),
-	); err != nil {
+	what := fmt.Sprintf("inclusion receipt for mmr index %d", r.Proofs[0].Index)
+	if requireES256 {
+		if err := refuseHighS(r.Signature, what); err != nil {
+			return nil, err
+		}
+		if !header.hasAlg || header.algNotInt || header.alg != int64(cose.AlgorithmES256) {
+			return nil, fmt.Errorf("%w: %s: alg is not the integer ES256 (-7)",
+				ErrSealVerifyFailed, what)
+		}
+	}
+	if err := verifySignatureOver(r.ProtectedHeader, r.Signature, peak, verifier, what); err != nil {
 		return nil, err
 	}
 	return peak, nil

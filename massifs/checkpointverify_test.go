@@ -231,7 +231,8 @@ func TestVerifyCheckpointReceiptRejectsInvalidAlgorithm(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		fields  map[int64]any
-		wantErr error // nil means the receipt must verify
+		verify  cose.Verifier // nil means the ES256 verifier
+		wantErr error         // nil means the receipt must verify
 	}{
 		{
 			name: "alg is a well-formed integer",
@@ -314,6 +315,16 @@ func TestVerifyCheckpointReceiptRejectsInvalidAlgorithm(t *testing.T) {
 			wantErr: ErrSealVerifyFailed,
 		},
 		{
+			name: "alg is KS256 under a KS256 verifier",
+			fields: map[int64]any{
+				checkpointLabelAlg:       int64(-65799),
+				checkpointLabelVDS:       VDSMMRProfile,
+				CheckpointLabelTreeSize2: sizes[2],
+			},
+			verify:  ks256Stub{verifier},
+			wantErr: nil,
+		},
+		{
 			name: "alg is -65798, not a checkpoint algorithm",
 			fields: map[int64]any{
 				checkpointLabelAlg:       int64(-65798),
@@ -327,6 +338,10 @@ func TestVerifyCheckpointReceiptRejectsInvalidAlgorithm(t *testing.T) {
 			protected, err := canonicalReceiptCBOR.Marshal(c.fields)
 			require.NoError(t, err)
 			receipt := sign(t, protected)
+			verifier := verifier
+			if c.verify != nil {
+				verifier = c.verify
+			}
 
 			_, err = VerifyCheckpointReceipt(store, &receipt, verifier)
 			if c.wantErr == nil {
@@ -509,3 +524,10 @@ func TestVerifyCheckpointReceiptFromStateRejectsOffShapeProof(t *testing.T) {
 	_, err = VerifyCheckpointReceiptFromState(sizes[3], trusted, &replaced, verifier)
 	require.ErrorIs(t, err, ErrSealVerifyFailed)
 }
+
+// ks256Stub reports the KS256 algorithm and delegates verification to the
+// embedded ES256 verifier, so a KS256 header can be accepted without a
+// secp256k1 keccak verifier.
+type ks256Stub struct{ cose.Verifier }
+
+func (ks256Stub) Algorithm() cose.Algorithm { return cose.Algorithm(-65799) }

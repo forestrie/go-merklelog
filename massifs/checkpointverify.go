@@ -181,8 +181,9 @@ func refuseHighS(signature []byte, what string) error {
 
 // verifySignatureOver checks signature over the COSE Sig_structure of
 // protected and the detached payload. It does not compare the protected
-// header's alg with the verifier's: a receipt of inclusion does in
-// verifyInclusionPathAlg, a checkpoint receipt in verifyReceiptSignature.
+// header's alg with the verifier's: a receipt of inclusion requires alg -7
+// in verifyInclusionPathAlg, a checkpoint receipt compares it with the
+// verifier's in verifyReceiptSignature.
 func verifySignatureOver(
 	protected, signature, payload []byte, verifier cose.Verifier, what string,
 ) error {

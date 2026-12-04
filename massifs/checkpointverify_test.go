@@ -277,6 +277,51 @@ func TestVerifyCheckpointReceiptRejectsInvalidAlgorithm(t *testing.T) {
 			},
 			wantErr: ErrProtectedHeaderInvalid,
 		},
+		{
+			name: "alg is -35 (ES384), not a checkpoint algorithm",
+			fields: map[int64]any{
+				checkpointLabelAlg:       int64(-35),
+				checkpointLabelVDS:       VDSMMRProfile,
+				CheckpointLabelTreeSize2: sizes[2],
+			},
+			wantErr: ErrSealVerifyFailed,
+		},
+		{
+			name: "alg is -8 (EdDSA), not a checkpoint algorithm",
+			fields: map[int64]any{
+				checkpointLabelAlg:       int64(-8),
+				checkpointLabelVDS:       VDSMMRProfile,
+				CheckpointLabelTreeSize2: sizes[2],
+			},
+			wantErr: ErrSealVerifyFailed,
+		},
+		{
+			name: "alg is 1, not a checkpoint algorithm",
+			fields: map[int64]any{
+				checkpointLabelAlg:       int64(1),
+				checkpointLabelVDS:       VDSMMRProfile,
+				CheckpointLabelTreeSize2: sizes[2],
+			},
+			wantErr: ErrSealVerifyFailed,
+		},
+		{
+			name: "alg is KS256 under an ES256 verifier",
+			fields: map[int64]any{
+				checkpointLabelAlg:       int64(-65799),
+				checkpointLabelVDS:       VDSMMRProfile,
+				CheckpointLabelTreeSize2: sizes[2],
+			},
+			wantErr: ErrSealVerifyFailed,
+		},
+		{
+			name: "alg is -65798, not a checkpoint algorithm",
+			fields: map[int64]any{
+				checkpointLabelAlg:       int64(-65798),
+				checkpointLabelVDS:       VDSMMRProfile,
+				CheckpointLabelTreeSize2: sizes[2],
+			},
+			wantErr: ErrSealVerifyFailed,
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			protected, err := canonicalReceiptCBOR.Marshal(c.fields)

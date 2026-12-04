@@ -209,6 +209,20 @@ entries note the affected module.
   a high-s signature still matches `ErrSignatureMalleable` too. Peak
   receipts keep the reference verifier's rule: low-s, no alg comparison.
 
+- **massifs:** `VerifyCheckpointReceipt` and
+  `VerifyCheckpointReceiptFromState` refuse a checkpoint receipt whose
+  protected `alg` is not ES256 (-7) or KS256 (-65799), or is not the
+  verifier's `Algorithm()`, as `ErrSealVerifyFailed`, before any signature
+  check. Protocol section 3 allows those two only, and univocity reverts
+  `UnsupportedAlgorithm`; a receipt with alg -35, -8 or 1 used to verify
+  under an ES256 key.
+
+- **massifs:** `VerifyInclusionReceipt` checks a receipt's `crit` against
+  the labels {1, 4, 395}, and no longer reads or type-checks `tree-size-2`
+  (-65933 is an unread label). `crit` [-65933] is now `crit_unsupported`
+  and `crit` [4] is accepted. Peak receipts check no `crit`, as the
+  reference verifier does. A checkpoint receipt keeps {1, 395, -65933}.
+
 - **urkle:** `NewBuilderFromFrontier` now rejects a decoded frontier whose
   `Pending` node ref is out of range (`>= Next`, or `NoRef` on a non-empty
   trie) with `ErrFrontierBadState`, instead of panicking on out-of-bounds node

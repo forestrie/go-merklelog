@@ -509,11 +509,21 @@ func VerifyInclusionReceipt(
 // proof (D10.3). An absent or non-integer alg is not refused here:
 // verifyInclusionPathAlg refuses it in the reference's order.
 func decodeForVerification(receipt []byte) (InclusionReceipt, protectedHeader, error) {
+	return decodeReceiptAs(receipt, inclusionHeader)
+}
+
+// decodePeakReceiptForVerification is decodeForVerification for a peak
+// receipt, whose reference verifier checks no crit.
+func decodePeakReceiptForVerification(receipt []byte) (InclusionReceipt, protectedHeader, error) {
+	return decodeReceiptAs(receipt, peakHeader)
+}
+
+func decodeReceiptAs(receipt []byte, profile headerProfile) (InclusionReceipt, protectedHeader, error) {
 	r, err := DecodeInclusionReceipt(receipt)
 	if err != nil {
 		return InclusionReceipt{}, protectedHeader{}, err
 	}
-	header, err := parseProtectedHeaderAlg(r.ProtectedHeader, false, true)
+	header, err := parseProtectedHeaderAs(r.ProtectedHeader, false, profile)
 	if err != nil {
 		return InclusionReceipt{}, protectedHeader{}, err
 	}

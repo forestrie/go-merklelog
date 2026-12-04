@@ -89,15 +89,42 @@ type protectedHeader struct {
 // reason for a different vds (see checkVDS). A header that is empty reads as
 // an empty map, and so has no vds.
 func parseProtectedHeader(raw []byte, fromTrustedState bool) (protectedHeader, error) {
-	return parseProtectedHeaderAlg(raw, fromTrustedState, false)
+	return parseProtectedHeaderAs(raw, fromTrustedState, checkpointHeader)
 }
 
-// parseProtectedHeaderAlg is parseProtectedHeader; with lenientAlg a label 1
-// that is not an integer is recorded (algNotInt) instead of refused, for the
-// receipt of inclusion, which refuses on alg later and in the reference's
-// order. The checkpoint path keeps the refusal: the contract's header walk
-// needs a readable integer label 1.
-func parseProtectedHeaderAlg(raw []byte, fromTrustedState, lenientAlg bool) (protectedHeader, error) {
+// headerProfile is how a kind of receipt reads its protected header: the
+// labels its crit may list (nil: crit is not checked), whether it reads
+// tree-size-2, and whether a label 1 that is not an integer is recorded
+// instead of refused. Each follows that kind's reference verifier in
+// protocol scripts/check-vectors.py at a81bbd4.
+type headerProfile struct {
+	crit       [][]byte
+	readSize   bool
+	lenientAlg bool
+}
+
+var (
+	// checkpointHeader is a receipt of consistency: crit lists {1, 395,
+	// -65933}, tree-size-2 is read. The contract's header walk needs a
+	// readable integer label 1.
+	checkpointHeader = headerProfile{
+		crit:     [][]byte{labelAlg, labelVDS, labelTreeSize2},
+		readSize: true,
+	}
+	// inclusionHeader is a receipt of inclusion: crit lists {1, 4, 395} and
+	// tree-size-2 is an unread label, stepped over. It refuses on alg later,
+	// in the reference's order.
+	inclusionHeader = headerProfile{
+		crit:       [][]byte{labelAlg, labelKID, labelVDS},
+		lenientAlg: true,
+	}
+	// peakHeader is a peak receipt: the reference checks no crit and reads
+	// no tree-size-2.
+	peakHeader = headerProfile{lenientAlg: true}
+)
+
+// parseProtectedHeaderAs is parseProtectedHeader under profile.
+func parseProtectedHeaderAs(raw []byte, fromTrustedState bool, profile headerProfile) (protectedHeader, error) {
 	labels, err := walkProtectedHeader(raw)
 	if err != nil {
 		return protectedHeader{}, err
@@ -105,7 +132,7 @@ func parseProtectedHeaderAlg(raw []byte, fromTrustedState, lenientAlg bool) (pro
 	if err := checkVDS(labels[string(labelVDS)], fromTrustedState); err != nil {
 		return protectedHeader{}, err
 	}
-	return readProtectedHeader(labels, lenientAlg)
+	return readProtectedHeader(labels, profile)
 }
 
 // readProtectedHeaderLabels is parseProtectedHeader without the vds check, for
@@ -116,7 +143,7 @@ func readProtectedHeaderLabels(raw []byte) (protectedHeader, error) {
 	if err != nil {
 		return protectedHeader{}, err
 	}
-	return readProtectedHeader(labels, false)
+	return readProtectedHeader(labels, checkpointHeader)
 }
 
 // walkProtectedHeader walks raw under D6 as ADR-0075 amends it and returns its labels, keyed by
@@ -138,16 +165,16 @@ func walkProtectedHeader(raw []byte) (map[string][]byte, error) {
 
 // readProtectedHeader checks crit (D6.4) and reads the labels the package
 // uses, each by value whatever its encoding (ADR-0075 D3).
-func readProtectedHeader(labels map[string][]byte, lenientAlg bool) (protectedHeader, error) {
+func readProtectedHeader(labels map[string][]byte, profile headerProfile) (protectedHeader, error) {
 	var h protectedHeader
-	if crit, ok := labels[string(labelCrit)]; ok {
-		if err := checkCrit(crit, labels); err != nil {
+	if crit, ok := labels[string(labelCrit)]; ok && profile.crit != nil {
+		if err := checkCrit(crit, labels, profile.crit); err != nil {
 			return h, err
 		}
 	}
 	if v, ok := labels[string(labelAlg)]; ok {
 		alg, ok := readInt64(v)
-		if !ok && lenientAlg {
+		if !ok && profile.lenientAlg {
 			h.algNotInt = true
 		} else if !ok {
 			return h, fault("alg_not_integer", "the algorithm is not an integer")
@@ -156,7 +183,7 @@ func readProtectedHeader(labels map[string][]byte, lenientAlg bool) (protectedHe
 			h.alg, h.hasAlg = alg, true
 		}
 	}
-	if v, ok := labels[string(labelTreeSize2)]; ok {
+	if v, ok := labels[string(labelTreeSize2)]; ok && profile.readSize {
 		size, ok := readUint64(v)
 		if !ok {
 			return h, fault("size_not_uint", "tree-size-2 is not an unsigned integer")
@@ -172,10 +199,8 @@ var (
 	labelCrit      = []byte{0x02}
 	labelVDS       = []byte{0x19, 0x01, 0x8b}             // 395
 	labelTreeSize2 = []byte{0x3a, 0x00, 0x01, 0x01, 0x8c} // -65933
+	labelKID       = []byte{0x04}
 )
-
-// implementedLabels are the labels a receipt's crit may list (D6.4).
-var implementedLabels = [][]byte{labelAlg, labelVDS, labelTreeSize2}
 
 // checkVDS applies D7 to the encoded value of label 395, nil when absent. The
 // profile has one vds, VDSMMRProfile, so it is the only value accepted. D7
@@ -202,13 +227,14 @@ func checkVDS(v []byte, fromTrustedState bool) error {
 	return fault("vds_unsupported", "vds is not the supported value %d", VDSMMRProfile)
 }
 
-// checkCrit applies D6.4 to the encoded value of label 2: a non-empty array,
+// checkCrit applies D6.4, with implementedLabels the labels the receipt kind's
+// profile lists, to the encoded value of label 2: a non-empty array,
 // of definite or indefinite length, of labels. Each integer label is read by
 // value and must be present in the header; presence is checked before
 // support. A text string names a label no verifier implements: it is
 // crit_unsupported, and is never compared with the header's labels
 // (ADR-0075 D3). The walk has already stepped over the whole value.
-func checkCrit(v []byte, labels map[string][]byte) error {
+func checkCrit(v []byte, labels map[string][]byte, implementedLabels [][]byte) error {
 	r := &headerWalker{b: v}
 	h, f := r.readHead(false)
 	if f != nil || h.major != 4 || (!h.indefinite && h.arg == 0) {

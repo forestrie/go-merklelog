@@ -505,21 +505,17 @@ func VerifyInclusionReceipt(
 }
 
 // decodeForVerification decodes a receipt of inclusion and walks its
-// protected header under D6 and D7 (a supported vds), requiring an algorithm
-// and exactly one proof (D10.3).
+// protected header under D6 and D7 (a supported vds), requiring exactly one
+// proof (D10.3). An absent or non-integer alg is not refused here:
+// verifyInclusionPathAlg refuses it in the reference's order.
 func decodeForVerification(receipt []byte) (InclusionReceipt, protectedHeader, error) {
 	r, err := DecodeInclusionReceipt(receipt)
 	if err != nil {
 		return InclusionReceipt{}, protectedHeader{}, err
 	}
-	header, err := parseProtectedHeader(r.ProtectedHeader, false)
+	header, err := parseProtectedHeaderAlg(r.ProtectedHeader, false, true)
 	if err != nil {
 		return InclusionReceipt{}, protectedHeader{}, err
-	}
-	if !header.hasAlg {
-		return InclusionReceipt{}, protectedHeader{}, fmt.Errorf(
-			"%w: protected header has no algorithm (label %d)",
-			ErrProtectedHeaderInvalid, checkpointLabelAlg)
 	}
 	if len(r.Proofs) != 1 {
 		return InclusionReceipt{}, protectedHeader{}, fmt.Errorf(
@@ -559,9 +555,9 @@ func verifyInclusionPathAlg(
 		if err := refuseHighS(r.Signature, what); err != nil {
 			return nil, err
 		}
-		if header.alg != int64(cose.AlgorithmES256) {
-			return nil, fmt.Errorf("%w: %s: alg %d is not ES256 (-7)",
-				ErrSealVerifyFailed, what, header.alg)
+		if !header.hasAlg || header.algNotInt || header.alg != int64(cose.AlgorithmES256) {
+			return nil, fmt.Errorf("%w: %s: alg is not the integer ES256 (-7)",
+				ErrSealVerifyFailed, what)
 		}
 	}
 	if err := verifySignatureOver(r.ProtectedHeader, r.Signature, peak, verifier, what); err != nil {

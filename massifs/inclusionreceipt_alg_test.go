@@ -62,6 +62,11 @@ func TestInclusionReceiptRefusesAlgOtherThanES256(t *testing.T) {
 	// {1: -35, 4: kid, 395: 3}
 	alg35 := kat39Bytes(t, "a301382204505b342dbc6841236c8ba13135db640c5919018b03")
 
+	// {4: kid, 395: 3}: no alg
+	noAlg := kat39Bytes(t, "a204505b342dbc6841236c8ba13135db640c5919018b03")
+	// {1: -7.0 as a half float, 4: kid, 395: 3}: an alg that is not an integer
+	algFloat := kat39Bytes(t, "a301f9c70004505b342dbc6841236c8ba13135db640c5919018b03")
+
 	t.Run("alg -7 still verifies", func(t *testing.T) {
 		got, err := VerifyInclusionReceipt(resign(t, original.ProtectedHeader, false), verifier, entry)
 		require.NoError(t, err)
@@ -75,6 +80,19 @@ func TestInclusionReceiptRefusesAlgOtherThanES256(t *testing.T) {
 	t.Run("alg -35 high-s twin is refused", func(t *testing.T) {
 		_, err := VerifyInclusionReceipt(resign(t, alg35, true), verifier, entry)
 		require.ErrorIs(t, err, ErrSealVerifyFailed)
+		require.ErrorIs(t, err, ErrSignatureMalleable)
+	})
+	t.Run("no alg is signature_invalid", func(t *testing.T) {
+		_, err := VerifyInclusionReceipt(resign(t, noAlg, false), verifier, entry)
+		require.ErrorIs(t, err, ErrSealVerifyFailed)
+		require.NotErrorIs(t, err, ErrSignatureMalleable)
+	})
+	t.Run("no alg high-s twin is refused", func(t *testing.T) {
+		_, err := VerifyInclusionReceipt(resign(t, noAlg, true), verifier, entry)
+		require.ErrorIs(t, err, ErrSignatureMalleable)
+	})
+	t.Run("non-integer alg high-s twin is refused", func(t *testing.T) {
+		_, err := VerifyInclusionReceipt(resign(t, algFloat, true), verifier, entry)
 		require.ErrorIs(t, err, ErrSignatureMalleable)
 	})
 }

@@ -77,6 +77,7 @@ func fault(reason, detail string, args ...any) *headerFault {
 type protectedHeader struct {
 	alg          int64
 	hasAlg       bool
+	algNotInt    bool // lenient reads only: label 1 is present but not an integer
 	treeSize2    uint64
 	hasTreeSize2 bool
 }
@@ -88,6 +89,15 @@ type protectedHeader struct {
 // reason for a different vds (see checkVDS). A header that is empty reads as
 // an empty map, and so has no vds.
 func parseProtectedHeader(raw []byte, fromTrustedState bool) (protectedHeader, error) {
+	return parseProtectedHeaderAlg(raw, fromTrustedState, false)
+}
+
+// parseProtectedHeaderAlg is parseProtectedHeader; with lenientAlg a label 1
+// that is not an integer is recorded (algNotInt) instead of refused, for the
+// receipt of inclusion, which refuses on alg later and in the reference's
+// order. The checkpoint path keeps the refusal: the contract's header walk
+// needs a readable integer label 1.
+func parseProtectedHeaderAlg(raw []byte, fromTrustedState, lenientAlg bool) (protectedHeader, error) {
 	labels, err := walkProtectedHeader(raw)
 	if err != nil {
 		return protectedHeader{}, err
@@ -95,7 +105,7 @@ func parseProtectedHeader(raw []byte, fromTrustedState bool) (protectedHeader, e
 	if err := checkVDS(labels[string(labelVDS)], fromTrustedState); err != nil {
 		return protectedHeader{}, err
 	}
-	return readProtectedHeader(labels)
+	return readProtectedHeader(labels, lenientAlg)
 }
 
 // readProtectedHeaderLabels is parseProtectedHeader without the vds check, for
@@ -106,7 +116,7 @@ func readProtectedHeaderLabels(raw []byte) (protectedHeader, error) {
 	if err != nil {
 		return protectedHeader{}, err
 	}
-	return readProtectedHeader(labels)
+	return readProtectedHeader(labels, false)
 }
 
 // walkProtectedHeader walks raw under D6 as ADR-0075 amends it and returns its labels, keyed by
@@ -128,7 +138,7 @@ func walkProtectedHeader(raw []byte) (map[string][]byte, error) {
 
 // readProtectedHeader checks crit (D6.4) and reads the labels the package
 // uses, each by value whatever its encoding (ADR-0075 D3).
-func readProtectedHeader(labels map[string][]byte) (protectedHeader, error) {
+func readProtectedHeader(labels map[string][]byte, lenientAlg bool) (protectedHeader, error) {
 	var h protectedHeader
 	if crit, ok := labels[string(labelCrit)]; ok {
 		if err := checkCrit(crit, labels); err != nil {
@@ -137,10 +147,14 @@ func readProtectedHeader(labels map[string][]byte) (protectedHeader, error) {
 	}
 	if v, ok := labels[string(labelAlg)]; ok {
 		alg, ok := readInt64(v)
-		if !ok {
+		if !ok && lenientAlg {
+			h.algNotInt = true
+		} else if !ok {
 			return h, fault("alg_not_integer", "the algorithm is not an integer")
 		}
-		h.alg, h.hasAlg = alg, true
+		if ok {
+			h.alg, h.hasAlg = alg, true
+		}
 	}
 	if v, ok := labels[string(labelTreeSize2)]; ok {
 		size, ok := readUint64(v)

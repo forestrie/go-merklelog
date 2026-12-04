@@ -3,7 +3,7 @@ package massifs
 // Consumes the -01 receipt vectors (forestrie/protocol
 // vectors/fixtures/mmr-profile-01.json): peak_receipts, the checkpoint that
 // carries them, and inclusion_receipts. The copy under testdata/ is protocol
-// commit ecc8a1d's; a row this package cannot pass is a defect here, never a
+// commit a81bbd4's; a row this package cannot pass is a defect here, never a
 // reason to edit the copy.
 
 import (
@@ -24,7 +24,7 @@ import (
 	"github.com/veraison/go-cose"
 )
 
-const mmrProfile01VectorsSHA256 = "d6c98412e936b9521b63a5136e9bd404c856dee1990a78e790054198c165f761"
+const mmrProfile01VectorsSHA256 = "0fbe938d8c3b87b76b2b0cee1445021b198261b7d4d1f3045dddd88203af61fb"
 
 type mp01File struct {
 	Keys struct {

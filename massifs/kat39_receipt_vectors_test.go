@@ -4,7 +4,7 @@ package massifs
 // vectors/fixtures/checkpoint-receipt-kat39.json). The copy under testdata/
 // must match the protocol repository's pinned sum; every row must pass,
 // A row this package cannot pass is a defect here or in the rule, never a
-// reason to edit the copy. The copy is protocol commit ecc8a1d's -01 file.
+// reason to edit the copy. The copy is protocol commit a81bbd4's -01 file.
 
 import (
 	"crypto/ecdsa"
@@ -21,7 +21,7 @@ import (
 	"github.com/veraison/go-cose"
 )
 
-const kat39VectorsSHA256 = "15349461481d2318e8a8c2f8200cdeca99a0fcac14da3a66af9a36b636bda31e"
+const kat39VectorsSHA256 = "01214f3905bf7106efd0f9921b04613f99734fcd35a5cc2194da24c241d73436"
 
 type kat39Expect struct {
 	Result   string `json:"result"`

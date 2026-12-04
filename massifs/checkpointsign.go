@@ -214,8 +214,10 @@ func SignPeakReceipts(signer cose.Signer, kid []byte, accumulator [][]byte) ([][
 
 // ProtectedHeaderAlgorithm reads the COSE algorithm from a checkpoint receipt's
 // protected header (label 1), as the contract does. The header is walked under
-// ADR-0072 D6 first, so a header the profile refuses has no algorithm. Useful
-// for consumers selecting a verification path.
+// ADR-0072 D6 as ADR-0075 amends it first: the map head and labels must be
+// deterministic CBOR and values are stepped over, with the algorithm read by
+// value. A header the profile refuses has no algorithm. Useful for consumers
+// selecting a verification path.
 func ProtectedHeaderAlgorithm(protectedHeader []byte) (int64, error) {
 	h, err := readProtectedHeaderLabels(protectedHeader)
 	if err != nil {
@@ -232,8 +234,10 @@ func ProtectedHeaderAlgorithm(protectedHeader []byte) (int64, error) {
 // receipt's protected header (label CheckpointLabelTreeSize2, ADR-0066). It
 // returns ErrSignedSizeMissing when the label is absent, which is the case
 // for any header signed before ADR-0066 (the {1, 395} form), and
-// ErrProtectedHeaderInvalid when the header is not deterministic CBOR under
-// ADR-0072 D6 or the value is not an unsigned integer.
+// ErrProtectedHeaderInvalid when the header breaks ADR-0072 D6 as ADR-0075
+// amends it (the map head and labels are strict, values are stepped over and
+// the size is read by value, so a non-shortest encoding is accepted) or the
+// value is not an unsigned integer.
 func ProtectedHeaderTreeSize(protectedHeader []byte) (uint64, error) {
 	h, err := readProtectedHeaderLabels(protectedHeader)
 	if err != nil {

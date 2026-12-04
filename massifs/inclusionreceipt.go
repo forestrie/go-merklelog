@@ -408,10 +408,11 @@ func requireIncreasingProofs(proofs []MMRiverInclusionProof) error {
 }
 
 // requireDeterministicItem requires v to be exactly one CBOR item in the
-// deterministic form (ADR-0072 D6.1), as the protected header walker does.
-// Raw values are written back verbatim, so nothing else checks inside them.
+// deterministic form (ADR-0072 D6.1). Raw values are written back verbatim, so
+// nothing else checks inside them. This is the envelope's rule, which ADR-0075
+// D4 leaves strict; the protected header walker no longer applies it.
 func requireDeterministicItem(v []byte) error {
-	w := headerWalker{b: v}
+	w := deterministicWalker{b: v}
 	if f := w.skipItem(0); f != nil {
 		return f
 	}

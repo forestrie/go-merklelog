@@ -22,8 +22,8 @@ var ErrVerifierRequired = errors.New("a COSE verifier is required to verify a ch
 // boundaries and still verify.
 const nodeWidth = sha256.Size
 
-// checkProtectedHeader walks the receipt's protected header (ADR-0072 D6, and
-// D7's vds, with fromTrustedState as parseProtectedHeader takes it) and
+// checkProtectedHeader walks the receipt's protected header (ADR-0072 D6 as
+// ADR-0075 amends it, and D7's vds, with fromTrustedState as parseProtectedHeader takes it) and
 // requires it to carry a
 // COSE algorithm (label 1) that decodes as a CBOR integer, and a tree-size-2
 // (ADR-0066) equal to the size the receipt's last consistency proof declares

@@ -220,8 +220,7 @@ entries note the affected module.
 - **massifs:** `VerifyInclusionReceipt` checks a receipt's `crit` against
   the labels {1, 4, 395}, and no longer reads or type-checks `tree-size-2`
   (-65933 is an unread label). `crit` [-65933] is now `crit_unsupported`
-  and `crit` [4] is accepted. Peak receipts check no `crit`, as the
-  reference verifier does. A checkpoint receipt keeps {1, 395, -65933}.
+  and `crit` [4] is accepted. A checkpoint receipt keeps {1, 395, -65933}.
 
 - **urkle:** `NewBuilderFromFrontier` now rejects a decoded frontier whose
   `Pending` node ref is out of range (`>= Next`, or `NoRef` on a non-empty

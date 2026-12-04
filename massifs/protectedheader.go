@@ -118,9 +118,6 @@ var (
 		crit:       [][]byte{labelAlg, labelKID, labelVDS},
 		lenientAlg: true,
 	}
-	// peakHeader is a peak receipt: the reference checks no crit and reads
-	// no tree-size-2.
-	peakHeader = headerProfile{lenientAlg: true}
 )
 
 // parseProtectedHeaderAs is parseProtectedHeader under profile.

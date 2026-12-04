@@ -512,12 +512,6 @@ func decodeForVerification(receipt []byte) (InclusionReceipt, protectedHeader, e
 	return decodeReceiptAs(receipt, inclusionHeader)
 }
 
-// decodePeakReceiptForVerification is decodeForVerification for a peak
-// receipt, whose reference verifier checks no crit.
-func decodePeakReceiptForVerification(receipt []byte) (InclusionReceipt, protectedHeader, error) {
-	return decodeReceiptAs(receipt, peakHeader)
-}
-
 func decodeReceiptAs(receipt []byte, profile headerProfile) (InclusionReceipt, protectedHeader, error) {
 	r, err := DecodeInclusionReceipt(receipt)
 	if err != nil {

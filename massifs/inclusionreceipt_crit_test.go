@@ -14,8 +14,7 @@ import (
 // A receipt of inclusion checks crit against {alg, kid, vds} and never reads
 // tree-size-2, as the reference verifier does (protocol
 // scripts/check-vectors.py verify_inclusion_receipt at a81bbd4). -65933 is an
-// unread label there, stepped over per ADR-0075. A peak receipt's reference
-// verifier checks no crit at all. Each row re-signs accept/statement-at-7
+// unread label there, stepped over per ADR-0075. Each row re-signs accept/statement-at-7
 // over its peak with the vectors' sealer key under another protected header.
 func TestInclusionReceiptCritSet(t *testing.T) {
 	f := mp01Load(t)
@@ -95,13 +94,6 @@ func TestInclusionReceiptCritSet(t *testing.T) {
 		h := base()
 		h[-65933] = "not a size"
 		_, err := VerifyInclusionReceipt(resign(t, h), verifier, entry)
-		require.NoError(t, err)
-	})
-	t.Run("a peak receipt checks no crit", func(t *testing.T) {
-		h := base()
-		h[2] = []int64{-65933}
-		h[-65933] = 7
-		_, _, err := decodePeakReceiptForVerification(resign(t, h))
 		require.NoError(t, err)
 	})
 }
